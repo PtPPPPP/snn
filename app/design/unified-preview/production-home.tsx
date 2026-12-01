@@ -32,11 +32,12 @@ function Home() {
       </div>
     </section>
     <section className={s.section} id="learning-lab" aria-labelledby="preview-explore">
-      <div className={s.sectionHeading}><span>01 / EXPLORE</span><h2 id="preview-explore">从这里开始</h2><p>看、动手、提问，选一种方式开始。</p></div>
+      <div className={s.sectionHeading}><span>01 / EXPLORE</span><h2 id="preview-explore">从这里开始</h2><p>看、动手、提问或读前沿动态，选一种方式开始。</p></div>
       <div className={s.entries}>
         <IntentLink href="/learn/neural-networks"><span className={s.entryNumber}>01 / LEARN</span><strong>神经网络学习笔记</strong><span>从分类问题出发，一边读一边操作。</span><b>进入学习 →</b></IntentLink>
         <IntentLink href="/play/rocket"><span className={s.entryNumber}>02 / LAB</span><strong>火箭回收实验</strong><span>动手操纵火箭，观察人与模型的控制。</span><b>进入实验 →</b></IntentLink>
         <IntentLink href="/ai"><span className={s.entryNumber}>03 / ASK</span><strong>SNN AI</strong><span>围绕你的问题继续对话和探索。</span><b>开始对话 →</b></IntentLink>
+        <IntentLink href="/news"><span className={s.entryNumber}>04 / NEWS</span><strong>科技资讯</strong><span>速览近期 AI、机器人、芯片与开发工具精选报道。</span><b>浏览资讯 →</b></IntentLink>
       </div>
     </section>
     <section className={s.section} id="about" aria-labelledby="about-title">

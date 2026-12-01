@@ -2,6 +2,7 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import {interviewAPI} from './interview-api';
+import {newsAPI} from './news-api';
 import {isInterviewReviewer,type InterviewEnv} from '../lib/interview/database';
 import {cloudflareReviewerRequest} from './reviewer-auth';
 import {canCachePublicPage, publicDocumentFor, publicPageCacheCopy, publicPageCacheKey, publicPageResponse, readPublicDocument} from './public-page-cache.mjs';
@@ -34,6 +35,9 @@ interface ExecutionContext {
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/api/news' || url.pathname === '/api/news/') {
+      return newsAPI(request, env, ctx);
+    }
     if (env.SNN_INTERVIEW_AUTH_PROVIDER === 'cloudflare') {
       if (url.pathname === '/signin-with-chatgpt') {
         // Old candidate bookmarks may still use the former login URL. Keep their destination public.
