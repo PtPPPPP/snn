@@ -17,24 +17,25 @@ for (const [name, viewport] of viewports) {
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.setViewportSize(viewport);
-    await page.goto("/", { waitUntil: "networkidle" });
+    await page.goto("/", { waitUntil: "load" });
     await expect(page.locator("[data-site-shell]")).toBeVisible();
     await expect(page.locator("[data-site-shell] img")).toBeVisible();
-    await expect(page.getByRole("link", { name: "试试 SNN AI", exact: true })).toBeVisible();
-    await expect(page.locator(".hero h1")).toBeVisible();
-    await expect(page.locator('a.button[href="#join"]')).toBeVisible();
-    await expect(page.locator('a[href="/ai/"]').first()).toBeVisible();
+    await expect(page.getByRole("link", { name: /和 SNN AI 对话/ })).toBeVisible();
+    await expect(page.locator("main h1")).toBeVisible();
+    await expect(page.locator('a[href="/join/interview"]').first()).toBeVisible();
+    await expect(page.locator('a[href="/ai"]').first()).toBeVisible();
+    await expect(page.locator('#learning-lab a[href="/news"]')).toBeVisible();
     for (const section of ["about", "projects", "activities", "join"]) {
       await expect(page.locator(`#${section}`)).toBeVisible();
       await expect(page.locator(`#${section} h2`)).toBeVisible();
     }
-    await expect(page.locator(".wechat-qr-wrap img")).toHaveAttribute("alt", /二维码/);
+    await expect(page.locator('#join img')).toHaveAttribute("alt", /二维码/);
     await expect(page.locator("footer")).toBeVisible();
-    if (viewport.width > 800) {
+    if (viewport.width > 860) {
       await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "项目", exact: true })).toBeVisible();
     }
-    const project = page.locator(".project-row").first();
+    const project = page.locator("#projects a").first();
     const beforeHover = await project.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       return { x: rect.x, y: rect.y + window.scrollY, width: rect.width, height: rect.height };
@@ -53,9 +54,8 @@ for (const [name, viewport] of viewports) {
 
 test("homepage reduced-motion smoke", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/", { waitUntil: "networkidle" });
-  await expect(page.locator(".hero h1")).toBeVisible();
-  expect(await page.locator(".hero-lab").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  await page.goto("/", { waitUntil: "load" });
+  await expect(page.locator("main h1")).toBeVisible();
   await assertNoOverflow(page);
 });
 

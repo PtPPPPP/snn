@@ -423,14 +423,21 @@ export default function AiChat() {
   }
 
   function sendMessage(content: string) {
-    const convId = activeIdRef.current;
-    if (!convId) return;
+    let convId = activeIdRef.current;
+    if (!convId) {
+      const fresh = createConversation();
+      convId = fresh.id;
+      setActiveId(convId);
+      activeIdRef.current = convId;
+      setActiveConversationId(convId);
+    }
 
     const activeThinking = thinkingMode;
     const activeWebSearch = webSearchMode && webSearchAvailable;
     const userMessage = createUiMessage("user", content);
     const assistantMessage = createUiMessage("assistant", "");
-    const requestMessages = [...messages, userMessage];
+    const cleanHistory = messages.filter((m) => m.content.trim() !== "");
+    const requestMessages = [...cleanHistory, userMessage];
     const nextMessages = [...requestMessages, assistantMessage];
     const controller = new AbortController();
     let assistantContent = "";
@@ -450,7 +457,7 @@ export default function AiChat() {
     // This snapshot (with its derived title) is the authoritative record for
     // the whole request lifecycle; the finally block persists the completed
     // version of the SAME snapshot instead of re-deriving the title.
-    const isFirstMessage = messages.length === 0;
+    const isFirstMessage = cleanHistory.length === 0;
     const conv = conversationsRefLatest.current.find((c) => c.id === convId);
     const updatedConv: Conversation = {
       id: convId,
@@ -499,6 +506,7 @@ export default function AiChat() {
         );
       },
       onDone: (metadata) => {
+        if (!canApplyGeneration(activeGenerationRef.current, generationToken, activeIdRef.current, sentConvId)) return;
         const thinkingSeconds =
           metadata.reasoningObserved && typeof metadata.thinkingMs === "number"
             ? metadata.thinkingMs / 1000
@@ -524,6 +532,16 @@ export default function AiChat() {
           setStreamNotice(activeThinking ? THINKING_MODE.stopped : "生成已停止。");
           return;
         }
+        if (
+          error instanceof AiClientError &&
+          error.code === "http" &&
+          typeof error.status === "number" &&
+          error.status >= 400 &&
+          error.status < 500
+        ) {
+          setStreamNotice((cur) => cur ?? "本次请求格式异常，请重试或新建对话。");
+          return;
+        }
         setAiNodeState("offline");
         setModelName(null);
         setStreamNotice((cur) => cur ?? UNAVAILABLE_REPLY);
@@ -540,9 +558,11 @@ export default function AiChat() {
           streamControllerRef.current = null;
           thinkingStartedAtRef.current = null;
           setMessages((cur) =>
-            cur.map((m) =>
-              m.id === assistantMessage.id ? { ...m, isThinking: false } : m,
-            ),
+            assistantContent.trim()
+              ? cur.map((m) =>
+                  m.id === assistantMessage.id ? { ...m, isThinking: false } : m,
+                )
+              : cur.filter((m) => m.id !== assistantMessage.id),
           );
           requestConversationIdRef.current = null;
         }
@@ -572,8 +592,25 @@ export default function AiChat() {
       deleteConversation: deleteConv,
       listConversations,
       selectConversation: async (next: Conversation) => { setConversations(await listConversations()); await switchConversation(next.id); },
-      selectEmpty: () => { setConversations([]); setActiveId(null); activeIdRef.current = null; setActiveConversationId(null); setMessages([]); },
-    }).catch(() => setStorageNotice("本次对话未保存"));
+      selectEmpty: () => {
+        const fresh = createConversation();
+        setConversations([]);
+        setActiveId(fresh.id);
+        activeIdRef.current = fresh.id;
+        setActiveConversationId(fresh.id);
+        setMessages([]);
+        setIsResponding(false);
+        setIsThinkingRequest(false);
+        setStreamNotice(null);
+        thinkingStartedAtRef.current = null;
+      },
+    })
+      .then((result) => {
+        if (!result.isActive) {
+          setConversations(result.remaining);
+        }
+      })
+      .catch(() => setStorageNotice("本次对话未保存"));
   }
 
   const statusLabel =

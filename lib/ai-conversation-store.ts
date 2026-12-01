@@ -48,6 +48,7 @@ function openDb(): Promise<IDBDatabase> {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => {
+      dbPromise = null;
       reject(req.error ?? new Error("IndexedDB open failed"));
     };
   });
@@ -61,7 +62,27 @@ function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequ
         const transaction = db.transaction(STORE, mode);
         const store = transaction.objectStore(STORE);
         const request = run(store);
-        request.onsuccess = () => resolve(request.result);
+        const waitForCommit = mode === "readwrite" && typeof transaction.addEventListener === "function";
+        let resultValue: T;
+        let hasResult = false;
+
+        if (waitForCommit) {
+          transaction.addEventListener("complete", () => {
+            if (hasResult) resolve(resultValue);
+          });
+          transaction.addEventListener("error", () => {
+            reject(transaction.error ?? request.error ?? new Error("IndexedDB transaction failed"));
+          });
+          transaction.addEventListener("abort", () => {
+            reject(transaction.error ?? new Error("IndexedDB transaction aborted"));
+          });
+        }
+
+        request.onsuccess = () => {
+          resultValue = request.result;
+          hasResult = true;
+          if (!waitForCommit) resolve(resultValue);
+        };
         request.onerror = () => reject(request.error);
       }),
   );

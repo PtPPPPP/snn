@@ -38,7 +38,7 @@
 .statusCard div { display: grid; gap: calc(var(--snn-inline-step) * 2); }
 .statusCard strong { font-size: var(--snn-type-meta); font-weight: 400; color: var(--text-secondary); }
 .statusCard span:not(.statusDot) { font-size: var(--snn-type-meta); color: var(--text-muted); }
-.backdrop { display: none; position: fixed; inset: 0; z-index: 20; background: var(--overlay-scrim); }
+.backdrop { display: none; position: fixed; inset: 0; z-index: 38; background: var(--overlay-scrim); }
 .modalBackdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: var(--overlay-scrim); }
 .modal { width: min(360px, calc(100% - 48px)); max-height: calc(100dvh - 32px); padding: calc(var(--snn-block-step) * 5) calc(var(--snn-inline-step) * 6) calc(var(--snn-block-step) * 3); border: 1px solid var(--border-default); border-radius: var(--radius-3); background: var(--surface-2); box-shadow: var(--shadow-panel); overflow-y: auto; animation: panelIn var(--motion-panel) var(--ease); }
 .modalTitle { margin: 0 0 calc(var(--snn-block-step) * 2); font-size: var(--snn-type-subheading); font-weight: 400; }
@@ -143,12 +143,12 @@
 @keyframes panelIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (max-width: 900px) {
   .chatShell { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; top: 0; left: 0; bottom: 0; z-index: 30; width: min(280px, 80vw); visibility: hidden; transform: translateX(-100%); box-shadow: var(--shadow-panel); transition: transform var(--motion-panel) var(--ease); }
+  .sidebar { position: fixed; top: 0; left: 0; bottom: 0; z-index: 40; width: min(280px, 80vw); visibility: hidden; transform: translateX(-100%); box-shadow: var(--shadow-panel); transition: transform var(--motion-panel) var(--ease); }
   .sidebarOpen, .chatShellShifted .sidebar { visibility: visible; transform: translateX(0); }
   .sidebarClose, .sidebarToggle { display: flex; }
   .backdrop { display: block; opacity: 0; pointer-events: none; }
   .backdropVisible, .chatShellShifted .backdrop { opacity: 1; pointer-events: auto; }
-  .historyItemActive .historyItemDelete { opacity: 1; pointer-events: auto; }
+  .historyItem .historyItemDelete { opacity: 1; pointer-events: auto; }
 }
 @media (max-width: 620px) {
   .header { min-height: calc(var(--snn-block-step) * 10); padding: var(--snn-block-step) calc(var(--snn-inline-step) * 4); gap: calc(var(--snn-inline-step) * 2); }
@@ -176,7 +176,7 @@
   .composer { padding: var(--snn-block-step) calc(var(--snn-inline-step) * 3); }
   .composerInput { max-height: calc(var(--snn-block-step) * 12); }
 }
-@media (hover: none), (pointer: coarse) { .historyItemActive .historyItemDelete { opacity: 1; pointer-events: auto; } }
+@media (hover: none), (pointer: coarse) { .historyItem .historyItemDelete { opacity: 1; pointer-events: auto; } }
 @media (prefers-reduced-motion: reduce) {
   .sidebar, .backdrop, .historyItem, .composer, .sendButton { transition: none; }
   .typing i { animation: none; }
@@ -643,7 +643,7 @@
     top: 0;
     right: 0;
     bottom: 0;
-    z-index: 30;
+    z-index: 40;
     width: min(320px, 84vw);
     border-left: 1px solid var(--snn-border-soft);
     box-shadow: -8px 0 32px rgb(26 42 62 / 12%);
@@ -661,7 +661,7 @@
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 25;
+    z-index: 38;
     background: var(--overlay-scrim);
   }
 }

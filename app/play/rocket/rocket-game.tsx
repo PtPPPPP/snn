@@ -43,11 +43,12 @@ export default function RocketGame(){
     }
    }else acc=0;
    const ease=1-Math.exp(-Math.min(last?(now-last)/1000:0,.1)*4);
-   cameraRef.current={
-    human:cameraRef.current.human+(cameraTarget(g.human.h,g.human.h,startHeight)-cameraRef.current.human)*ease,
-    ai:cameraRef.current.ai+(cameraTarget(g.ai.h,g.ai.h,startHeight)-cameraRef.current.ai)*ease
-   };
-   setCamera(cameraRef.current);
+   const nextHuman=cameraRef.current.human+(cameraTarget(g.human.h,g.human.h,startHeight)-cameraRef.current.human)*ease;
+   const nextAi=cameraRef.current.ai+(cameraTarget(g.ai.h,g.ai.h,startHeight)-cameraRef.current.ai)*ease;
+   if(Math.abs(nextHuman-cameraRef.current.human)>1e-3||Math.abs(nextAi-cameraRef.current.ai)>1e-3){
+    cameraRef.current={human:nextHuman,ai:nextAi};
+    setCamera(cameraRef.current);
+   }
    last=now;frame=requestAnimationFrame(tick);
   };
   frame=requestAnimationFrame(tick);

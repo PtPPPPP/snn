@@ -123,3 +123,52 @@ test('newsAPI returns 503 when cold cache and upstream fails, and 405 on POST', 
   assert.equal(body.ok, false);
   assert.equal(body.error, 'UPSTREAM_UNAVAILABLE');
 });
+
+test('newsAPI uses same-origin Cache API key and preserves stale snapshot when upstream returns 0 items', async () => {
+  let currentNow = Date.parse('2026-12-01T06:00:00.000Z');
+  let returnEmptyFeed = false;
+  const keysSeen = [];
+  const store = new Map();
+  const cache = {
+    async match(req) {
+      const key = typeof req === 'string' ? req : req.url;
+      keysSeen.push(key);
+      const entry = store.get(key);
+      return entry ? entry.clone() : undefined;
+    },
+    async put(req, res) {
+      const key = typeof req === 'string' ? req : req.url;
+      keysSeen.push(key);
+      store.set(key, res.clone());
+    },
+  };
+
+  const handler = createNewsHandler({
+    ttlMs: 30 * 60 * 1000,
+    now: () => currentNow,
+    getCache: () => cache,
+    fetchImpl: async () =>
+      new Response(
+        returnEmptyFeed
+          ? '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>elsewhere</title></channel></rss>'
+          : makeRss('大模型工程化新工具发布'),
+        { status: 200, headers: { 'content-type': 'application/rss+xml' } },
+      ),
+  });
+
+  const res1 = await handler(new Request('https://snnai.cn/api/news'));
+  assert.equal(res1.status, 200);
+  const body1 = await res1.json();
+  assert.equal(body1.items.length, 1);
+  assert.ok(keysSeen.every((k) => k.startsWith('https://snnai.cn/')), 'Cache API keys must share request origin');
+
+  currentNow += 35 * 60 * 1000;
+  returnEmptyFeed = true;
+  const res2 = await handler(new Request('https://snnai.cn/api/news'));
+  assert.equal(res2.status, 200);
+  assert.equal(res2.headers.get('x-snn-news-cache'), 'STALE');
+  const body2 = await res2.json();
+  assert.equal(body2.stale, true);
+  assert.equal(body2.items.length, 1);
+  assert.equal(body2.items[0].title, '大模型工程化新工具发布');
+});

@@ -19,7 +19,7 @@
  .mobileChapters summary { display:flex;justify-content:space-between;align-items:center;min-height:48px;list-style:none;color:var(--text-secondary); }
  .mobileChapters summary::-webkit-details-marker { display:none; }.mobileChapters summary span { color:var(--text-muted); }
  .mobileChapters nav { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;padding:0 0 16px; }.mobileChapters nav a { display:flex;gap:12px;min-height:32px;align-items:center;color:var(--text-secondary); }.mobileChapters nav a span { color:var(--text-muted);font-size:10px; }
- .assistant { display:none;position:fixed;top:auto;right:0;bottom:0;z-index:40;width:min(520px,100%);height:min(650px,calc(100dvh - var(--snn-shell-height)));padding:24px 24px 80px;background:var(--bg);border:1px solid var(--border-default); }
+ .assistant { display:none;position:fixed;top:auto;right:0;bottom:0;z-index:40;width:min(520px,100%);height:min(650px,calc(100dvh - var(--snn-shell-height) - 8px));max-height:calc(100dvh - var(--snn-shell-height) - 8px);padding:24px 24px 80px;background:var(--bg);border:1px solid var(--border-default); }
  .courseShell[data-assistant-open="true"] .assistant { display:block; }
  .assistantToggle { display:block;position:fixed;z-index:41;right:20px;bottom:16px;min-height:44px;padding:0 14px;background:var(--surface-2);border:1px solid var(--border-active);border-radius:var(--radius-2);color:var(--text-primary);font:12px var(--snn-font-body); }
 }

@@ -37,20 +37,23 @@ function NotebookPage(){
  const goToChapter=(event:React.MouseEvent<HTMLAnchorElement>,id:string)=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();event.stopPropagation();window.history.replaceState(window.history.state,'',`#${id}`);document.getElementById(id)?.scrollIntoView({behavior:'instant',block:'start'});};
  const questionSnapshot=()=>{const snapshot=flow.read(chapters[active].checkpoint),state=readCourse(snapshot);if(!state)return snapshot;const t=trace(state.model,state.input),isFoldDemo=chapters[active].id==='nonlinear-space',folded=article.current?.querySelector('[data-geometry-activity="relu"]')?.getAttribute('data-relu-folded')==='true';return {coordinates:'数学坐标；图中心为 (0,0)，范围 [-1,1]',input:state.input.map(coordinate),model:state.model.activation==='linear'?{activation:'linear',weights:state.model.linear.slice(0,2),...(active>=6?{bias:state.model.linear[2]}:{})}:state.model,calculation:isFoldDemo?{operation:folded?'relu':'linear-preview',a:t.a,displayedOutput:folded?t.h:t.a}:{score:t.s},samples:samplesFor(state).map(item=>({input:item.point.map(coordinate),label:item.label}))};};
  useEffect(()=>{
-  const root=article.current;if(!root)return;let scheduled=0,timer=0;
-  const refresh=()=>{
+  const root=article.current;if(!root)return;let scheduled=0,timer=0,lastActive=-1;
+  const refresh=(forceContext=false)=>{
    scheduled=0;const sections=Array.from(root.querySelectorAll<HTMLElement>('[data-note]')),line=Math.min(window.innerHeight*.3,220);let current=sections[0];
    for(const section of sections){if(section.getBoundingClientRect().top<=line)current=section;else break;}if(!current)return;
-   const index=Number(current.dataset.note),chapter=chapters[index];setActive(index);
+   const index=Number(current.dataset.note),chapter=chapters[index];
+   if(!forceContext&&index===lastActive)return;
+   lastActive=index;
+   setActive(index);
    const next={id:chapter.id,title:chapter.title,text:current.innerText.slice(0,8000),snapshot:flow.read(chapter.checkpoint)};
    setContext(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);
   };
-  const schedule=()=>{if(!scheduled)scheduled=requestAnimationFrame(refresh);};
-  const afterChange=()=>{window.clearTimeout(timer);timer=window.setTimeout(schedule,120);};
+  const schedule=()=>{if(!scheduled)scheduled=requestAnimationFrame(()=>refresh(false));};
+  const afterChange=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>refresh(true),120);};
   const selection=()=>{const current=window.getSelection();if(!current||current.isCollapsed){setSelectedText('');return;}if(current.anchorNode&&current.focusNode&&root.contains(current.anchorNode)&&root.contains(current.focusNode))setSelectedText(current.toString().trim().slice(0,2000));};
   const message=(event:MessageEvent)=>{if(event.origin===location.origin&&event.data?.channel==='snn-lesson-network'&&event.data?.type==='snapshot')afterChange();};
-  refresh();window.addEventListener('scroll',schedule,{passive:true});window.addEventListener('resize',schedule);window.addEventListener('message',message);root.addEventListener('input',afterChange);root.addEventListener('change',afterChange);root.addEventListener('click',afterChange);document.addEventListener('selectionchange',selection);
-  return()=>{cancelAnimationFrame(scheduled);clearTimeout(timer);window.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('message',message);root.removeEventListener('input',afterChange);root.removeEventListener('change',afterChange);root.removeEventListener('click',afterChange);document.removeEventListener('selectionchange',selection);};
+  refresh(true);window.addEventListener('scroll',schedule,{passive:true});window.addEventListener('resize',afterChange);window.addEventListener('message',message);root.addEventListener('input',afterChange);root.addEventListener('change',afterChange);root.addEventListener('click',afterChange);document.addEventListener('selectionchange',selection);
+  return()=>{cancelAnimationFrame(scheduled);clearTimeout(timer);window.removeEventListener('scroll',schedule);window.removeEventListener('resize',afterChange);window.removeEventListener('message',message);root.removeEventListener('input',afterChange);root.removeEventListener('change',afterChange);root.removeEventListener('click',afterChange);document.removeEventListener('selectionchange',selection);};
  },[flow]);
  return <div className={s.notebook} data-notebook-desktop>
   <aside className={s.navigation} aria-label="学习章节"><Link className={s.brand} href="/">SNN <span>/ 笔记</span></Link><div className={s.navBody}><p className={s.navTitle}>神经网络 · 从分类开始</p><nav aria-label="本页目录">{chapters.map((chapter,index)=><div key={chapter.id}>{chapter.group&&<p className={s.navGroup}>{chapter.group}</p>}<a href={`#${chapter.id}`} onClick={event=>goToChapter(event,chapter.id)} aria-current={active===index?'location':undefined}><span className={s.index}>{String(index+1).padStart(2,'0')}</span><span>{chapter.title}</span></a></div>)}</nav></div><p className={s.navFoot}>一页学习 · 就地操作<br/>阅读位置 {String(active+1).padStart(2,'0')} / {chapters.length}</p></aside>

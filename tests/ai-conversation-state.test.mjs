@@ -376,3 +376,41 @@ test("AI handoff and learning progress helpers persist, consume once, and track 
   assert.deepEqual(markLabVisited("/play/rocket/explain", storage), ["/learn/neural-networks", "/play/rocket/explain"]);
   assert.deepEqual(markLabVisited("/unrelated", storage), ["/learn/neural-networks", "/play/rocket/explain"]);
 });
+
+test("deleteConversationLifecycle returns updated remaining list for non-active deletion and store recovers after openDb failure", async () => {
+  let deleted = [];
+  const items = [
+    { id: "c1", title: "One" },
+    { id: "c2", title: "Two" },
+  ];
+  const result = await deleteConversationLifecycle({
+    targetConversationId: "c2",
+    activeConversationId: "c1",
+    abortActiveRequest: () => { throw new Error("should not abort active"); },
+    invalidateGeneration: () => { throw new Error("should not invalidate active"); },
+    invalidateNavigation: () => { throw new Error("should not invalidate nav"); },
+    deleteConversation: async (id) => { deleted.push(id); },
+    listConversations: async () => items.filter((item) => !deleted.includes(item.id)),
+    selectConversation: async () => { throw new Error("should not switch"); },
+    selectEmpty: () => { throw new Error("should not clear"); },
+  });
+  assert.equal(result.isActive, false);
+  assert.deepEqual(result.remaining, [{ id: "c1", title: "One" }]);
+
+  const store = await loadProductionStore();
+  let shouldFailOpen = true;
+  const working = fakeIndexedDb();
+  store.setIndexedDbForTests({
+    open(name, version) {
+      if (shouldFailOpen) {
+        const req = { result: null, error: new Error("temporary open failure"), onupgradeneeded: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => req.onerror?.({ target: req }));
+        return req;
+      }
+      return working.open(name, version);
+    },
+  });
+  await assert.rejects(() => store.listConversations(), /temporary open failure/);
+  shouldFailOpen = false;
+  assert.deepEqual(await store.listConversations(), []);
+});

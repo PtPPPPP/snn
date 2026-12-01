@@ -18,14 +18,11 @@
 /assets/snn-logo-128-*.webp
   Cache-Control: public, max-age=31536000, immutable
 
-/fonts/snn-grid-home-*.woff2
+/fonts/geist-*.woff2
   Cache-Control: public, max-age=31536000, immutable
 
-/fonts/snn-grid-fallback-*.css
+/fonts/geist-mono-*.woff2
   Cache-Control: public, max-age=31536000, immutable
 
-/fonts/snn-grid-course-*.woff2
-  Cache-Control: public, max-age=31536000, immutable
-
-/fonts/snn-grid-site-*.woff2
+/rocket/ppo-initialization-*.bin
   Cache-Control: public, max-age=31536000, immutable

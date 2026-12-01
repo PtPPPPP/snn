@@ -51,6 +51,7 @@ const CHAT_TIMEOUT_MS = 45_000;
 export class AiClientError extends Error {
   constructor(
     readonly code: "aborted" | "http" | "network" | "response" | "stream" | "timeout",
+    readonly status?: number,
   ) {
     super(code);
     this.name = "AiClientError";
@@ -84,7 +85,7 @@ async function requestJson<T>(
     });
 
     if (!response.ok) {
-      throw new AiClientError("http");
+      throw new AiClientError("http", response.status);
     }
 
     try {
@@ -208,7 +209,7 @@ export async function streamChatMessage({
   }
 
   if (!response.ok) {
-    throw new AiClientError("http");
+    throw new AiClientError("http", response.status);
   }
 
   if (!response.body) {

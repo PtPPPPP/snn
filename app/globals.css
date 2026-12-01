@@ -81,4 +81,4 @@ pre { tab-size: 2; }
 .button-primary:hover { background: var(--snn-control-hover); }
 .button:active { transform: translateY(1px); }
 @media(max-width:640px) { :root { --type-display: var(--snn-type-heading); } }
-@media(max-width:760px) { :root { --snn-shell-height:64px; } body:has([data-site-shell][data-lab=true]) { --snn-shell-height:112px; } }
+@media(max-width:860px) { :root { --snn-shell-height:64px; } body:has([data-site-shell][data-lab=true]) { --snn-shell-height:112px; } }

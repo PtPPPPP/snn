@@ -27,10 +27,11 @@ const TOPIC_LABEL_MAP: Record<NewsTopic, string> = {
   devtools: '开发工具',
 };
 
-async function fetchNewsPayload(signal?: AbortSignal): Promise<NewsApiResponse> {
+async function fetchNewsPayload(signal?: AbortSignal, bypassBrowserCache = false): Promise<NewsApiResponse> {
   const response = await fetch('/api/news', {
     method: 'GET',
     headers: { Accept: 'application/json' },
+    ...(bypassBrowserCache ? { cache: 'no-cache' as RequestCache } : {}),
     signal,
   });
   let payload: NewsApiResponse | NewsApiErrorResponse | null = null;
@@ -87,7 +88,7 @@ export default function NewsBoard() {
       return { kind: 'loading' };
     });
 
-    fetchNewsPayload(controller.signal)
+    fetchNewsPayload(controller.signal, true)
       .then((data) => {
         if (!controller.signal.aborted) {
           setState({ kind: 'ready', data, refreshing: false });

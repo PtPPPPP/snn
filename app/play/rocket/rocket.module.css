@@ -116,7 +116,21 @@
 
 .nav a,.nav button{display:inline-flex;align-items:center;min-height:var(--snn-control-size)}.nav a{padding:var(--snn-block-step) calc(var(--snn-inline-step) * 2)}.modeBar button,.settings select{min-height:var(--snn-control-size)}.nav{flex-wrap:wrap}.mission>div{min-width:0}.controlLabel{flex-wrap:wrap}.page{padding-bottom:max(calc(var(--snn-block-step) * 4),env(safe-area-inset-bottom))}
 @media(max-width:700px){.nav{gap:var(--snn-inline-step);font-size:var(--snn-type-meta)}.nav>span{display:none}.modeBar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.modeBar button{padding:var(--snn-block-step) var(--snn-inline-step);font-size:var(--snn-type-meta)}.mission{align-items:flex-start}.settings summary{padding:calc(var(--snn-block-step) * 2) var(--snn-inline-step)}.settings select{font-size:var(--snn-type-body)}.cockpit{height:auto;min-height:0;gap:calc(var(--snn-inline-step) * 2)}.scene{flex:none}.flightViewport{min-height:calc(var(--snn-block-step) * 33)}.pilotControls{padding-bottom:var(--snn-block-step)}.mission p{font-size:var(--snn-type-meta)}}
-@media(max-height:500px) and (orientation:landscape){.cockpit{height:auto;min-height:0;gap:calc(var(--snn-inline-step) * 2)}.nav{min-height:var(--snn-control-size)}.mission h1{font-size:var(--snn-type-subheading)}.flightViewport{min-height:calc(var(--snn-block-step) * 35)}.scene{flex:none}.pilotControls{position:relative}.settings>div{max-height:calc(var(--snn-block-step) * 37);overflow:auto}}
+@media(max-height:500px) and (orientation:landscape){
+  .cockpit{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:6px 14px;height:auto;min-height:0;align-items:start}
+  .modeBar{grid-column:1;grid-row:1}
+  .sessionTools{grid-column:2;grid-row:1;margin:0;min-height:36px}
+  .mission{grid-column:1 / -1;grid-row:2;padding:4px 0}
+  .mission h1{font-size:16px}
+  .mission p{display:none}
+  .scene{grid-column:1;grid-row:3;flex:none;min-width:0}
+  .flightViewport{height:clamp(150px,48vh,220px);min-height:150px}
+  .pilotControls{grid-column:2;grid-row:3;position:relative;border-top:0;border-left:1px solid var(--flight-line);padding:4px 0 4px 12px;min-width:0}
+  .touchThrottle{height:44px;margin-top:8px}
+  .debrief{grid-column:1 / -1;grid-row:4}
+  .nav{min-height:var(--snn-control-size)}
+  .settings>div{max-height:calc(var(--snn-block-step) * 37);overflow:auto}
+}
 .page{min-height:calc(100svh - 113px);padding:calc(var(--snn-block-step) * 3) calc(var(--snn-inline-step) * 7) calc(var(--snn-block-step) * 4)}.cockpit{max-width:calc(var(--snn-inline-step) * 316);margin-inline:auto;min-height:0}.sessionTools{display:flex;justify-content:space-between;align-items:center;font-size:var(--snn-type-meta);color:var(--snn-text-muted);margin-bottom:calc(var(--snn-block-step) * 2)}.sessionTools button{min-height:var(--snn-control-size);padding:var(--snn-block-step) calc(var(--snn-inline-step) * 3);border:1px solid var(--snn-border);border-radius:var(--snn-radius-sm);color:var(--snn-text-secondary)}@media(max-width:700px){.page{padding:calc(var(--snn-block-step) * 2) calc(var(--snn-inline-step) * 4) calc(var(--snn-block-step) * 4)}}
 
 /* Recovery cockpit shares the inference workbench's fine-line visual language. */

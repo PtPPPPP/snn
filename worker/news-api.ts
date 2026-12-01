@@ -10,7 +10,6 @@ import {
   type NewsStats,
 } from '../lib/news/feed.ts';
 
-const INTERNAL_CACHE_URL = 'https://snn-internal.cache/api/news/v1';
 const CACHE_RETENTION_SECONDS = 7 * 24 * 60 * 60;
 const UPSTREAM_TIMEOUT_MS = 15000;
 const STALE_NOTICE = '上游订阅源暂时不可用，当前展示最近一次成功获取的资讯列表。';
@@ -111,11 +110,11 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
   let memorySnapshot: NewsSnapshot | null = null;
   let inFlight: Promise<NewsSnapshot> | null = null;
 
-  async function readCacheSnapshot(): Promise<NewsSnapshot | null> {
+  async function readCacheSnapshot(cacheKey: string): Promise<NewsSnapshot | null> {
     const cache = getCache();
     if (!cache) return null;
     try {
-      const hit = await cache.match(new Request(INTERNAL_CACHE_URL, { method: 'GET' }));
+      const hit = await cache.match(new Request(cacheKey, { method: 'GET' }));
       if (!hit) return null;
       const parsed: unknown = await hit.json();
       return isValidSnapshot(parsed) ? parsed : null;
@@ -124,7 +123,7 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
     }
   }
 
-  async function writeCacheSnapshot(snapshot: NewsSnapshot): Promise<void> {
+  async function writeCacheSnapshot(cacheKey: string, snapshot: NewsSnapshot): Promise<void> {
     const cache = getCache();
     if (!cache) return;
     try {
@@ -135,21 +134,21 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
           'Cache-Control': `public, max-age=${CACHE_RETENTION_SECONDS}`,
         },
       });
-      await cache.put(new Request(INTERNAL_CACHE_URL, { method: 'GET' }), entry);
+      await cache.put(new Request(cacheKey, { method: 'GET' }), entry);
     } catch (error) {
       console.warn('News cache write failed', error);
     }
   }
 
-  async function resolveBestSnapshot(): Promise<NewsSnapshot | null> {
-    const cached = await readCacheSnapshot();
+  async function resolveBestSnapshot(cacheKey: string): Promise<NewsSnapshot | null> {
+    const cached = await readCacheSnapshot(cacheKey);
     if (cached && (!memorySnapshot || cached.fetchedAt > memorySnapshot.fetchedAt)) {
       memorySnapshot = cached;
     }
     return memorySnapshot;
   }
 
-  async function refreshFromUpstream(ctx?: WorkerContextLike): Promise<NewsSnapshot> {
+  async function refreshFromUpstream(cacheKey: string, ctx?: WorkerContextLike): Promise<NewsSnapshot> {
     if (inFlight) return inFlight;
     const task = (async () => {
       const controller = new AbortController();
@@ -168,6 +167,9 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
         }
         const xml = await upstream.text();
         const parsed = parseRssFeed(xml);
+        if (parsed.items.length === 0) {
+          throw new Error('Upstream RSS returned 0 items');
+        }
         const curated = curateStudentNews(parsed.items);
         const fetchedAt = now();
         const snapshot: NewsSnapshot = {
@@ -181,7 +183,7 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
           items: curated.items,
         };
         memorySnapshot = snapshot;
-        const persist = writeCacheSnapshot(snapshot);
+        const persist = writeCacheSnapshot(cacheKey, snapshot);
         if (ctx?.waitUntil) {
           ctx.waitUntil(persist);
         } else {
@@ -230,7 +232,8 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
 
     const headOnly = request.method === 'HEAD';
     const currentNow = now();
-    const existing = await resolveBestSnapshot();
+    const cacheKey = new URL('/__snn_cache/api/news/v1', request.url).toString();
+    const existing = await resolveBestSnapshot(cacheKey);
 
     if (existing && currentNow - existing.fetchedAt < ttlMs) {
       const payload = buildPayload(existing, feedUrl, ttlMs, 'HIT');
@@ -238,12 +241,12 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
     }
 
     try {
-      const fresh = await refreshFromUpstream(ctx);
+      const fresh = await refreshFromUpstream(cacheKey, ctx);
       const payload = buildPayload(fresh, feedUrl, ttlMs, 'MISS');
       return jsonResponse(payload, 200, 'MISS', 'public, max-age=120, stale-while-revalidate=600', headOnly);
     } catch (error) {
       console.warn('News RSS refresh failed', error);
-      const fallback = existing ?? (await resolveBestSnapshot());
+      const fallback = existing ?? (await resolveBestSnapshot(cacheKey));
       if (fallback) {
         const payload = buildPayload(fallback, feedUrl, ttlMs, 'STALE');
         return jsonResponse(payload, 200, 'STALE', 'public, max-age=30, must-revalidate', headOnly);

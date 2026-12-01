@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import aiConfigScript from "../public/ai-config.js?raw";
 import "./fonts.css";
 import "./globals.css";
-import fastFonts from "../lib/design/fast-fonts.json";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE } from "../lib/site";
 
 // 部署时通过 NEXT_PUBLIC_SITE_URL 注入正式域名，用于解析 OG 图的绝对地址。
@@ -63,7 +62,6 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem('snn-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}` }} />
         <script dangerouslySetInnerHTML={{ __html: preHydrationNavScript }} />
-        <noscript><link rel="stylesheet" href={fastFonts.fallback} /></noscript>
         <script type="speculationrules" dangerouslySetInnerHTML={{ __html: navigationRules }} />
       </head>
       <body>
