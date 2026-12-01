@@ -15,7 +15,7 @@
     "ai:node": "npm --prefix ai-node run start",
     "test:ai-node": "npm --prefix ai-node test",
     "test:ai-gateway": "npm --prefix cloudflare-ai-gateway test",
-    "test:neural-foundations": "node --test tests/neural-foundations.test.mjs tests/neural-inline-experiments.test.mjs tests/neural-hidden-space.test.mjs tests/neural-linear-fit.test.mjs tests/neural-local-feedback.test.mjs tests/opening-demo.test.mjs tests/ascii-fold.test.mjs tests/three-opening-geometry.test.mjs tests/classifier-lesson.test.mjs tests/score-plane.test.mjs tests/nonlinear-space.test.mjs",
+    "test:neural-foundations": "node --test tests/neural-foundations.test.mjs tests/neural-inline-experiments.test.mjs tests/neural-hidden-space.test.mjs tests/neural-linear-fit.test.mjs tests/neural-local-feedback.test.mjs tests/opening-demo.test.mjs tests/ascii-fold.test.mjs tests/three-opening-geometry.test.mjs tests/classifier-lesson.test.mjs tests/score-plane.test.mjs tests/nonlinear-space.test.mjs tests/network-glyph-layout.test.mjs",
     "test:rocket": "node --test tests/rocket.test.mjs tests/rocket-replay.test.mjs tests/rocket-experience.test.mjs tests/rocket-decision.test.mjs tests/network-learning.test.mjs tests/ppo-training-record.test.mjs tests/ppo-heatmap-record.test.mjs tests/training-studio-model.test.mjs tests/update-demo.test.mjs tests/value-color.test.mjs",
     "test:ai-state": "node --test tests/ai-conversation-state.test.mjs tests/ai-responsive-contract.test.mjs",
     "test:production-readiness": "node --test tests/production-readiness.test.mjs",

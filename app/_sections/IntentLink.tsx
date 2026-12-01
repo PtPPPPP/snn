@@ -3,13 +3,12 @@
 import Link, {useLinkStatus} from 'next/link';
 import {useEffect, useState, type ComponentPropsWithoutRef} from 'react';
 import {publicDocumentRoutes} from '../../lib/public-documents.mjs';
-import s from './IntentLink.module.css';
 
 type IntentLinkProps = ComponentPropsWithoutRef<'a'> & {href: string};
 
 function PendingNavigation(){
  const {pending}=useLinkStatus();
- return pending?<span className={s.pending} role="status">[ 正在打开… ]</span>:null;
+ return pending?<span className="snn-nav-pending" role="status">[ 正在打开… ]</span>:null;
 }
 
 export default function IntentLink({href, children, ...props}: IntentLinkProps) {
@@ -45,5 +44,5 @@ export function DocumentNavigationStatus() {
       window.removeEventListener('pageshow', clear);
     };
   }, []);
-  return pending ? <span className={s.pending} role="status">[ 正在打开… ]</span> : null;
+  return pending ? <span className="snn-nav-pending" role="status">[ 正在打开… ]</span> : null;
 }

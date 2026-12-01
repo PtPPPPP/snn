@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {usePathname} from 'next/navigation';
 import {BRAND_LOGO} from '../../lib/site';
+import fastFonts from '../../lib/design/fast-fonts.json';
 import {markLabVisited} from '../../lib/ai-handoff';
 import IntentLink from './IntentLink';
 import s from './UnifiedNav.module.css';
@@ -43,7 +44,22 @@ export function Nav(){
   try{localStorage.setItem('snn-theme',next);}catch{/* ignore */}
   window.dispatchEvent(new Event('snn-theme-change'));
  };
- useEffect(()=>{const link=document.getElementById('snn-font-fallback');if(!(link instanceof HTMLLinkElement))return;const enable=()=>{link.media='all';};if(link.sheet)enable();else link.addEventListener('load',enable,{once:true});return()=>link.removeEventListener('load',enable);},[]);
+ useEffect(()=>{
+  if(document.getElementById('snn-font-fallback'))return;
+  let timer=0;
+  const loadFallback=()=>{
+   if(document.getElementById('snn-font-fallback'))return;
+   const link=document.createElement('link');
+   link.id='snn-font-fallback';
+   link.rel='stylesheet';
+   link.href=fastFonts.fallback;
+   document.head.appendChild(link);
+  };
+  const schedule=()=>{timer=window.setTimeout(loadFallback,1500);};
+  if(document.readyState==='complete')schedule();
+  else window.addEventListener('load',schedule,{once:true});
+  return()=>{window.removeEventListener('load',schedule);window.clearTimeout(timer);};
+ },[]);
  useEffect(()=>{
   const outside=(e:PointerEvent)=>{if(menu.current?.open && e.target instanceof Node && !shell.current?.contains(e.target))closeMenu();};
   const escape=(e:KeyboardEvent)=>{if(e.key==='Escape' && menu.current?.open){closeMenu();menu.current.querySelector('summary')?.focus();}};

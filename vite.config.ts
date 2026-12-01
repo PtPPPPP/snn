@@ -50,6 +50,9 @@ export default defineConfig(async () => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
+    build: {
+      cssTarget: ["chrome87", "edge88", "firefox78", "safari14"],
+    },
     server: {
       host: "0.0.0.0",
       allowedHosts: ["terminal.local"],

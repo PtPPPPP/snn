@@ -49,6 +49,10 @@ const navigationRules = JSON.stringify({
   prefetch: [{ where: { selector_matches: 'a[data-snn-document]' }, eagerness: 'moderate' }],
 });
 
+// Close the mobile navigation dropdown immediately before JS hydration so
+// anchor jumps (e.g. /#projects) never leave the drawer covering the heading.
+const preHydrationNavScript = `(function(){function closeNav(){var d=document.querySelector('header[data-site-shell] details[open]');if(d)d.open=false;return d;}document.addEventListener('click',function(e){var t=e.target;if(t&&t.closest&&t.closest('#site-navigation a[href],header[data-site-shell] a[href]'))closeNav();});document.addEventListener('pointerdown',function(e){var s=document.querySelector('header[data-site-shell]');var d=s&&s.querySelector('details[open]');if(d&&e.target instanceof Node&&!s.contains(e.target))d.open=false;});document.addEventListener('keydown',function(e){if(e.key==='Escape'){var d=closeNav();var sum=d&&d.querySelector('summary');if(sum)sum.focus();}});window.addEventListener('hashchange',closeNav);window.addEventListener('pageshow',closeNav);})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -58,14 +62,11 @@ export default function RootLayout({
     <html lang="zh-CN">
       <head>
         <script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem('snn-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}` }} />
-        <link rel="preload" href={fastFonts.sans} as="font" type="font/woff2" crossOrigin="anonymous" />
-        <link id="snn-font-fallback" rel="stylesheet" href={fastFonts.fallback} media="print" />
+        <script dangerouslySetInnerHTML={{ __html: preHydrationNavScript }} />
         <noscript><link rel="stylesheet" href={fastFonts.fallback} /></noscript>
         <script type="speculationrules" dangerouslySetInnerHTML={{ __html: navigationRules }} />
       </head>
-      <body
-        className="antialiased"
-      >
+      <body>
         <Nav />
         <DocumentNavigationStatus />
         {children}
