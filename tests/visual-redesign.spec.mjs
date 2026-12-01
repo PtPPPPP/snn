@@ -21,9 +21,9 @@ for (const [width, height] of sizes) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor)).toBe("rgb(247, 248, 250)");
       if (name === "home") {
-        await expect(page.locator(".hero").getByRole("heading", { name: "学习实验室", exact: true })).toBeVisible();
-        await expect(page.getByRole("navigation", { name: "首页实验入口" }).getByRole("link")).toHaveCount(4);
-        await expect(page.locator(".project-row")).toHaveCount(3);
+        await expect(page.getByRole("heading", { level: 1, name: /一起把想法做出来/ })).toBeVisible();
+        await expect(page.getByRole("region", { name: "从这里开始" }).getByRole("link")).toHaveCount(4);
+        await expect(page.getByRole("region", { name: "我们的共创项目" }).getByRole("link")).toHaveCount(3);
       }
       if (name === "ai") {
         await expect(page.getByRole("heading", { name: "从一个问题开始。" })).toBeVisible();
@@ -40,12 +40,13 @@ for (const [width, height] of sizes) {
       }
       await page.screenshot({ path: `.preview/visual-redesign/after-${name}-${width}.png`, fullPage: true });
       if (name === "home") await page.screenshot({ path: `.preview/visual-redesign/after-home-${width}-top.png` });
-      const toggle = page.getByRole("button", { name: "导航", exact: true });
-      if (await toggle.isVisible()) {
+      if (width <= 860) {
+        const toggle = page.locator('summary[aria-controls="site-navigation"]');
+        const navigation = page.getByRole("navigation", { name: "主导航" });
         await toggle.click();
-        await expect(toggle).toHaveAttribute("aria-expanded", "true");
+        await expect(navigation).toBeVisible();
         await page.keyboard.press("Escape");
-        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(navigation).toBeHidden();
         await expect(toggle).toBeFocused();
       }
     }

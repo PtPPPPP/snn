@@ -78,7 +78,7 @@ test("Agent mode switch is visible and preserves chat", async ({ page }) => {
   await expect(page.getByRole("tab", { name: /Agent/ })).toHaveAttribute("aria-selected", "true");
   // Agent empty state should be visible
   await expect(page.getByTestId("agent-empty")).toBeVisible();
-  await expect(page.getByTestId("agent-empty")).toContainText("让文件，成为思考的起点。");
+  await expect(page.getByTestId("agent-empty").getByRole("heading", { name: "SNN 通用全能助手" })).toBeVisible();
   // Chat input should be hidden, Agent composer visible
   await expect(page.getByTestId("agent-composer")).toBeVisible();
   await expect(page.locator("#ai-message")).toHaveCount(0);
@@ -121,7 +121,9 @@ test("Agent upload and attachment flow", async ({ page }) => {
   await page.getByTestId("agent-input").fill("总结这个附件");
   await page.getByTestId("agent-send-button").click();
   // Tool activity should appear
-  await expect(page.getByText("workspace.open")).toBeVisible({ timeout: 5000 });
+  const activity = page.getByTestId("agent-assistant-message").getByRole("status", { name: "工具活动" });
+  await activity.locator("summary").click();
+  await expect(activity.getByText("workspace.open", { exact: true })).toBeVisible();
   // Message should appear
   await expect(page.getByText("SNN_PUBLIC_TEXT_SENTINEL")).toBeVisible({ timeout: 5000 });
   // Attachment should be shown in user message
@@ -209,7 +211,7 @@ test("Agent cancel and reload resume", async ({ page }) => {
   await expect(page.getByRole("tab", { name: /Agent/ })).toBeVisible();
   await page.getByRole("tab", { name: /Agent/ }).click();
   // Session list should still contain the session
-  await expect(page.getByText(/long task|Agent 555555/)).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("navigation", { name: "历史对话" }).getByRole("button", { name: /^(long task|Agent 555555)/ })).toBeVisible();
 });
 
 test("Agent limits a multi-file selection to eight pending uploads", async ({ page }) => {

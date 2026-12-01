@@ -12,10 +12,6 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
-  icons: {
-    icon: "/assets/favicon.svg",
-    shortcut: "/assets/favicon.svg",
-  },
   openGraph: {
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
@@ -60,6 +56,7 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <head>
+        <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
         <script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem('snn-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}` }} />
         <script dangerouslySetInnerHTML={{ __html: preHydrationNavScript }} />
         <script type="speculationrules" dangerouslySetInnerHTML={{ __html: navigationRules }} />

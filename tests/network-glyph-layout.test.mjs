@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeNetworkGlyphLayout } from '../lib/learning/network-glyph-layout.ts';
+import { buildNetworkGlyphSvgScene } from '../lib/learning/render-network-glyphs.ts';
 
 const models = [
   { name: 'homepage-relu', model: { linear: [1, 1, -0.5], hinge: [1, 1, -1], gain: -2, activation: 'relu' }, input: [0.75, 0.625] },
@@ -15,8 +16,10 @@ const sizes = [
   [380, 240],
   [420, 240],
   [460, 240],
+  [520, 240],
   [540, 240],
   [680, 240],
+  [340, 260],
 ];
 
 function overlaps(a, b, pad = 0.5) {
@@ -66,6 +69,25 @@ test('network glyph labels stay inside canvas and never collide across mobile an
           );
         }
       }
+    }
+  }
+});
+
+test('buildNetworkGlyphSvgScene produces aligned SVG glyph coordinates for desktop and mobile', () => {
+  const { model, input } = models[0];
+  for (const [width, height] of [[520, 240], [340, 260]]) {
+    const scene = buildNetworkGlyphSvgScene({ width, height, model, input, phase: 4, bias: true });
+    assert.equal(scene.nodes.length, 6);
+    assert.equal(scene.routes.length, 7);
+    assert.equal(scene.hits.length, 13);
+    assert.ok(scene.sphereRows.length > 0);
+    for (const row of scene.sphereRows) {
+      assert.equal(row.chars.includes(' '), false);
+      assert.equal(row.xs.split(' ').length, row.chars.length);
+    }
+    for (const route of scene.routes) {
+      assert.equal(route.xs.split(' ').length, route.chars.length);
+      assert.equal(route.ys.split(' ').length, route.chars.length);
     }
   }
 });
