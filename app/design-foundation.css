@@ -15,6 +15,11 @@
   --control-fill: #263241;
   --control-hover: #36475c;
   --control-ink: #fcfcfd;
+  --role-human: #263241;
+  --role-ai: #2d6a9f;
+  --snn-frame-max: 1408px;
+  --snn-frame-gutter: 32px;
+  --snn-reading-max: 720px;
   --status-success: #326b4f;
   --status-success-soft: #eaf2ed;
   --status-error: #a13e3e;
@@ -105,6 +110,8 @@
   --control-fill: #e8e8e2;
   --control-hover: #ffffff;
   --control-ink: #151515;
+  --role-human: #e8e8e2;
+  --role-ai: #72b5e8;
   --status-success: #7ecb91;
   --status-success-soft: #1f2e23;
   --status-error: #e4afa7;

@@ -47,7 +47,7 @@ export default function HeightLesson(){
   animation=requestAnimationFrame(tick);
   return()=>cancelAnimationFrame(animation);
  },[playing,speed,data]);
- const introduction=<><div className={styles.pageIntro}><span>网络怎样推理</span><small>选择时刻与神经元，观察真实决策</small></div>
+ const introduction=<><div className={styles.pageIntro}><div><span className={styles.pageEyebrow}>EXPERIMENT / 03</span><h1 className={styles.pageTitle}>网络怎样推理</h1></div><small>选择时刻与神经元，观察真实决策</small></div>
    <p className={styles.quickGuide}><b>本页目标</b> 看高度、速度等 7 个飞行状态怎样逐层算出油门。<span>入门：选计算步骤 → 点神经元 → 单步看下一刻。</span></p></>;
  if(!data)return <main className={styles.page}>{introduction}<p role="status">{error||'正在生成真实策略的飞行轨迹…'}</p></main>;
  const {model,frames}=data,frame=frames[index],previous=frames[Math.max(0,index-1)];

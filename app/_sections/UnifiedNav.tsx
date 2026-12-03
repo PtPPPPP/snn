@@ -48,10 +48,11 @@ function getThemeSnapshot(){
 
 export function Nav(){
  const path=(usePathname()||'/').replace(/\/$/,'')||'/';
- const lab=path.startsWith('/play/rocket');
+ const lab=path.startsWith('/learn/neural-networks')||path.startsWith('/play/rocket');
  const shell=useRef<HTMLElement>(null),menu=useRef<HTMLDetailsElement>(null);
  const dark=useSyncExternalStore(subscribeTheme,getThemeSnapshot,()=>false);
  const [visitedLabs,setVisitedLabs]=useState<string[]>([]);
+ const [hash,setHash]=useState('');
  const [quickOpen,setQuickOpen]=useState(false);
 
  const closeMenu=()=>{if(menu.current)menu.current.open=false;};
@@ -59,6 +60,17 @@ export function Nav(){
  useEffect(()=>{
   document.documentElement.dataset.theme=dark?'dark':'light';
  },[dark]);
+
+ useEffect(()=>{
+  const syncHash=()=>setHash(window.location.hash||'');
+  syncHash();
+  window.addEventListener('hashchange',syncHash);
+  window.addEventListener('popstate',syncHash);
+  return()=>{
+   window.removeEventListener('hashchange',syncHash);
+   window.removeEventListener('popstate',syncHash);
+  };
+ },[path]);
 
  useEffect(()=>{
   // eslint-disable-next-line react-hooks/set-state-in-effect -- sync visited labs with localStorage on route change
@@ -115,7 +127,7 @@ export function Nav(){
 
  return <header ref={shell} className={s.shell} data-site-shell data-lab={lab}>
   <div className={s.bar}>
-   <IntentLink className={s.brand} href="/" aria-label="SNN 首页">
+   <IntentLink className={s.brand} href="/" aria-label="SNN 首页" onClick={()=>setHash('')}>
     <img src={BRAND_LOGO.src} alt="" width="32" height="32"/>
     <span><b>SNN</b><small>SMART NEURAL NETWORK</small></span>
    </IntentLink>
@@ -126,11 +138,19 @@ export function Nav(){
 
    <nav id="site-navigation" aria-label="主导航" className={s.links}>
     {links.map(([href,label])=>{
-     const active=href==='/learn/neural-networks'?path.startsWith('/learn/'):href==='/play/rocket'?lab:!href.includes('#')&&path===href;
-     return <IntentLink href={href} key={href} aria-current={active?'page':undefined} onClick={closeMenu}>{label}</IntentLink>;
+     const isProjectsAnchor=href==='\/#projects';
+     const active=href==='/learn/neural-networks'
+      ?path.startsWith('/learn/')
+      :href==='/play/rocket'
+       ?path.startsWith('/play/rocket')
+       :isProjectsAnchor
+        ?(path==='/'&&hash==='#projects')
+        :path===href;
+     const currentVal=active?(isProjectsAnchor?'location':'page'):undefined;
+     return <IntentLink href={href} key={href} aria-current={currentVal} onClick={()=>{closeMenu();if(isProjectsAnchor)setHash('#projects');else if(!href.includes('#'))setHash('');}}>{label}</IntentLink>;
     })}
-    <IntentLink href="/news" className={s.mobileExtra} onClick={closeMenu}>资讯</IntentLink>
-    <IntentLink href={latestLab} className={s.mobileExtra} onClick={closeMenu}>{contextLabel}</IntentLink>
+    <IntentLink href="/news" className={s.mobileExtra} aria-current={path==='/news'?'page':undefined} onClick={()=>{closeMenu();setHash('');}}>资讯</IntentLink>
+    <IntentLink href={latestLab} className={s.mobileExtra} aria-current={path===latestLab?'page':undefined} onClick={()=>{closeMenu();setHash('');}}>{contextLabel}</IntentLink>
    </nav>
 
    <div className={s.rightGroup}>
@@ -154,7 +174,18 @@ export function Nav(){
    </div>
   </div>
 
-  {lab&&<div className={s.labBar}><span>学习实验室 / 火箭回收</span><nav aria-label="火箭实验导航">{labs.map(([href,label])=><IntentLink key={href} href={href} data-visited={visitedLabs.includes(href)||undefined} aria-current={path===href?'page':undefined}>{label}</IntentLink>)}</nav></div>}
+  {lab&&(()=>{
+   const normalizedLabPath=path.startsWith('/learn/neural-networks')?'/learn/neural-networks':path;
+   const stepIndex=labs.findIndex(([href])=>href===normalizedLabPath);
+   const nextStep=stepIndex>=0&&stepIndex<labs.length-1?labs[stepIndex+1]:null;
+   return <div className={s.labBar}>
+    <span className={s.labLabel}>学习路径 {stepIndex>=0?`0${stepIndex+1}/0${labs.length}`:'01–04'}</span>
+    <nav aria-label="学习实验导航">
+     {labs.map(([href,label])=><IntentLink key={href} href={href} data-visited={visitedLabs.includes(href)||undefined} aria-current={normalizedLabPath===href?'page':undefined}>{label}</IntentLink>)}
+    </nav>
+    {nextStep&&<IntentLink href={nextStep[0]} className={s.labNext}>下一步：{nextStep[1].slice(3)} →</IntentLink>}
+   </div>;
+  })()}
 
   {quickOpen&&<Suspense fallback={null}><QuickJumpModal onClose={()=>setQuickOpen(false)}/></Suspense>}
  </header>;

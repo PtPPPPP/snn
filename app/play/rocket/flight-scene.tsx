@@ -16,7 +16,7 @@ export default function FlightScene({human,ai,view,aiName}:{human:Flight;ai:Flig
  useEffect(()=>{if(!ref.current)return;const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width>0)setHeight(600*entry.contentRect.height/entry.contentRect.width);});observer.observe(ref.current);return()=>observer.disconnect();},[]);
  const ground=height-30, flightArea=Math.max(1,height-100);
  return <div className={styles.scene}>
-  <div className={styles.hud}>{[{s:human,name:'你',color:'var(--snn-control)'},{s:ai,name:aiName,color:'var(--snn-accent)'}].map(({s,name,color})=>{
+  <div className={styles.hud}>{[{s:human,name:'你',tag:'手动',color:'var(--role-human)'},{s:ai,name:aiName,tag:'AI 策略',color:'var(--role-ai)'}].map(({s,name,tag,color})=>{
    const braking=Math.max(0,(s.v*s.v-4)/(2*Math.max(300/(10+s.fuel)-9.81,.01)));
    const safe=Math.abs(s.v)<=2;
    const danger=!s.result&&s.v < -2&&(s.h<braking+3||s.h<5);
@@ -24,7 +24,7 @@ export default function FlightScene({human,ai,view,aiName}:{human:Flight;ai:Flig
    const altitudeTone=!s.result&&s.h<10?'near':'normal';
    const speedLabel=s.result?(s.result==='success'?'软着陆成功':'飞行结束'):s.t===0?'等待出发':danger?'立即加力减速':safe?'软着陆速度内':s.v>0?'正在上升':'正在下降';
    return <div key={name} style={{borderColor:color}}>
-    <strong style={{color}}>{name}</strong>
+    <div className={styles.hudTitle}><strong style={{color}}>{name}</strong><small className={styles.hudTag}>{tag}</small></div>
     <div className={styles.telemetry}>
      <div className={styles.metric} data-tone={altitudeTone}><small>高度</small><span>{s.h.toFixed(1)}<small>m</small></span><small>{s.result?'已结束':s.h<10?'接近地面':'距地面'}</small></div>
      <div className={styles.metric} data-tone={speedTone}><small>垂直速度</small><span>{s.v.toFixed(1)}<small>m/s</small></span><small>{speedLabel}</small></div>
@@ -41,7 +41,7 @@ export default function FlightScene({human,ai,view,aiName}:{human:Flight;ai:Flig
    })}
    <line x1="300" x2="300" y1="16" y2={ground} stroke="var(--snn-border-soft)"/>
    <line x1="24" x2="576" y1={ground+3} y2={ground+3} stroke="var(--snn-border-strong)"/>
-   {[{s:human,range:view.human,x:165,color:'var(--snn-control)',name:'HUMAN'},{s:ai,range:view.ai,x:435,color:'var(--snn-accent)',name:'AI'}].map(({s,range,x,color,name})=>{
+   {[{s:human,range:view.human,x:165,color:'var(--role-human)',name:'HUMAN',isAi:false},{s:ai,range:view.ai,x:435,color:'var(--role-ai)',name:'AI',isAi:true}].map(({s,range,x,color,name,isAi})=>{
     const zoom=1;
     const y=ground-s.h/range*flightArea-20*zoom;
     const landed=s.result==='success',crashed=!!s.result&&!landed;
@@ -49,8 +49,8 @@ export default function FlightScene({human,ai,view,aiName}:{human:Flight;ai:Flig
      <rect x={x-51} y={ground+1} width="102" height="5" fill={crashed?'var(--snn-error)':landed?'var(--snn-success)':color}/>
      <text x={x} y={height-7} textAnchor="middle" fontSize="9" letterSpacing="3" fill={color}>{name} / PAD</text>
      <g transform={`translate(${x} ${y}) scale(${zoom})`}>
-      {s.thrust>0&&!s.result&&<g stroke={color} fill="none" strokeWidth="1.2"><path d={`M-3 15 L0 ${19+s.thrust/300*30} L3 15`}/><path d={`M0 18 V${23+s.thrust/300*23}`} opacity=".35"/></g>}
-      {crashed?<g stroke="var(--snn-error)" fill="none"><path d="M-14 13 L-3 4 L3 14 L14 8 M-8 -8 L8 8 M8 -8 L-8 8"/><text y="-23" textAnchor="middle" fill="var(--snn-error)" stroke="none" fontSize="10">未能回收</text></g>:<g stroke={color} strokeWidth="1.2" fill="var(--snn-bg)">
+      {s.thrust>0&&!s.result&&<g stroke={color} fill="none" strokeWidth="1.2" strokeDasharray={isAi?'3 2':undefined}><path d={`M-3 15 L0 ${19+s.thrust/300*30} L3 15`}/><path d={`M0 18 V${23+s.thrust/300*23}`} opacity=".35"/></g>}
+      {crashed?<g stroke="var(--snn-error)" fill="none"><path d="M-14 13 L-3 4 L3 14 L14 8 M-8 -8 L8 8 M8 -8 L-8 8"/><text y="-23" textAnchor="middle" fill="var(--snn-error)" stroke="none" fontSize="10">未能回收</text></g>:<g stroke={color} strokeWidth="1.2" strokeDasharray={isAi?'4 2':undefined} fill="var(--snn-bg)">
        <path d="M-5 12 V-26 L-3 -32 H3 L5 -26 V12Z"/>
        <path d="M-5 -20 H5 M-5 5 H5 M-3 12 V15 H3 V12" fill="none"/>
        <path d="M-5 5 L-13 20 H-17 M5 5 L13 20 H17" fill="none"/>

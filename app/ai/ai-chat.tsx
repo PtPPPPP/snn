@@ -295,10 +295,19 @@ export default function AiChat() {
 
   useEffect(() => {
     const container = messagesRef.current;
-    if (container && shouldFollowStreamRef.current) {
+    if (!container) return;
+    if (mode === "chat" && messages.length === 0) {
+      container.scrollTop = 0;
+      return;
+    }
+    if (mode === "agent" && agent.messages.length === 0 && agent.runState === "idle") {
+      container.scrollTop = 0;
+      return;
+    }
+    if (shouldFollowStreamRef.current) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [messages, isResponding]);
+  }, [messages, isResponding, mode, agent.messages.length, agent.runState]);
 
   useEffect(() => {
     return () => streamControllerRef.current?.abort();
@@ -391,6 +400,11 @@ export default function AiChat() {
     setIsThinkingRequest(false);
     setStreamNotice(null);
     thinkingStartedAtRef.current = null;
+    shouldFollowStreamRef.current = true;
+    setShowScrollToBottom(false);
+    if (messagesRef.current) {
+      messagesRef.current.scrollTop = 0;
+    }
     setSidebarOpen(false);
   }
 

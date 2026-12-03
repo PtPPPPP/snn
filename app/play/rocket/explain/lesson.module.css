@@ -55,7 +55,19 @@
 
 @media(max-height:500px) and (orientation:landscape){.workspace{display:flex;flex-direction:column}.diagram{width:100%}.networkViewport{overflow-x:auto;overflow-y:hidden}.networkViewport svg{width:100%;min-width:650px;height:350px;max-height:none}.inspector{width:100%;border-left:0;padding:12px 0 0;border-top:1px solid var(--snn-border);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.inspector .tutor{margin-top:0}.page nav{position:static}}
 @media(pointer:coarse){.networkTools select,.tutor textarea{font-size:16px}.graphOptions button,.playbackMore summary,.calcDetails>summary{min-height:44px}.playbackMore summary{display:flex;align-items:center}.directHint{font-size:11px}}
-.page{max-width:1320px;min-height:calc(100svh - 113px)}.pageIntro{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:2px 0 12px;color:var(--snn-text-secondary);font-size:13px}.pageIntro small{font-size:11px;color:var(--snn-text-muted)}.page button,.page select,.page textarea{border-radius:var(--snn-radius-sm)}.steps button{border-radius:0}@media(max-width:550px){.pageIntro small{display:none}}
+.page{max-width:var(--snn-frame-max,1408px);margin:auto;padding:14px var(--snn-frame-gutter,32px) 24px;min-height:calc(100svh - var(--snn-shell-height));color:var(--snn-text);background:var(--snn-bg)}
+.pageIntro{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin:2px 0 12px;padding:4px 0 8px;border-bottom:1px solid var(--border-default);color:var(--snn-text-secondary);font-size:13px}
+.pageEyebrow{display:block;font-family:var(--snn-font-mono);font-size:11px;letter-spacing:.05em;color:var(--text-muted);margin-bottom:4px}
+.pageTitle{margin:0;font-size:clamp(22px,2.2vw,28px);font-weight:500;line-height:1.3;letter-spacing:-.025em;color:var(--text-primary)}
+.pageIntro small{font-size:12px;color:var(--text-secondary)}
+.page button,.page select,.page textarea{border-radius:var(--radius-1)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--snn-border)}
+.steps button{appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 12px;min-height:44px;text-align:left;font-size:12px;color:var(--text-secondary);cursor:pointer;transition:color var(--motion-fast) var(--ease),background-color var(--motion-fast) var(--ease),border-color var(--motion-fast) var(--ease)}
+.steps small{margin-right:10px;font-size:10px}
+.steps button[aria-current="step"],.steps button[aria-current]{background:var(--surface-2);border-bottom-color:var(--accent);color:var(--text-primary);font-weight:600}
+.steps button:hover:not(:disabled){background:var(--surface-2);color:var(--text-primary)}
+@media(max-width:850px){.page{padding:12px 24px 20px}.steps button{font-size:11px;padding:8px 6px}}
+@media(max-width:650px){.page{padding:10px 16px 20px}.pageIntro{align-items:flex-start;flex-direction:column;gap:4px}.pageIntro small{display:block;max-width:none;text-align:left;font-size:11px}}
 
 /* Inference workbench: quiet rectangular sections, fine blue-grey controls. */
 .page {
@@ -68,18 +80,18 @@
 .pageIntro > span { font-weight: 550; letter-spacing: .02em; }
 .neuronIntro { border-color: var(--lesson-line); }
 .neuronIntro summary { color: var(--lesson-muted); }
-.steps button { color: var(--lesson-muted); transition: color 140ms, background 140ms; }
-.steps button[aria-current], .steps button[aria-selected=true] { color: var(--lesson-ink); }
-.steps button:hover { background: var(--lesson-wash); }
+.steps button { appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-secondary); transition: color 140ms, background 140ms, border-color 140ms; }
+.steps button[aria-current], .steps button[aria-selected=true] { background: var(--surface-2); border-bottom-color: var(--accent); color: var(--text-primary); font-weight: 600; }
+.steps button:hover:not(:disabled) { background: var(--surface-2); color: var(--text-primary); }
 .networkTools b { font-weight: 550; color: var(--lesson-ink); }
 .directHint, .legend { color: var(--lesson-muted); }
 .inspector, .flightTimeline, .resultCompare, .tutor, .page footer { border-color: var(--lesson-line); }
 .page button, .page select { transition: border-color 140ms, background-color 140ms, color 140ms; }
-.playbackLine button, .networkTools select, .tutor button, .graphOptions button {
-  border-color: var(--lesson-line);
-  border-radius: var(--radius-2);
-  color: var(--lesson-ink);
-  background: var(--snn-bg);
+.playbackLine button, .networkTools select, .tutor button, .graphOptions button, .timelineControls button, .timelineControls select, .neuronIntro button, .questionContext button {
+  border: 1px solid var(--lesson-line);
+  border-radius: var(--radius-1);
+  color: var(--text-primary);
+  background: var(--surface-1);
 }
 .page button:hover:not(:disabled), .networkTools select:hover { border-color: var(--accent); background: var(--lesson-wash); }
 .page button:focus-visible, .page select:focus-visible, .page textarea:focus-visible, .page input:focus-visible {

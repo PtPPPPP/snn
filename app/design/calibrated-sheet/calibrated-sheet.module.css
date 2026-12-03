@@ -1,15 +1,15 @@
 .page {
-  --sheet-bg: #f6f7f9;
-  --sheet-paper: #fcfcfd;
-  --sheet-ink: #1b212b;
-  --sheet-secondary: #4e5968;
-  --sheet-muted: #667384;
-  --sheet-rule: rgb(26 42 62 / 14%);
+  --sheet-bg: var(--bg);
+  --sheet-paper: var(--surface-1);
+  --sheet-ink: var(--text-primary);
+  --sheet-secondary: var(--text-secondary);
+  --sheet-muted: var(--text-muted);
+  --sheet-rule: var(--border-default);
   --sheet-grid: rgb(26 42 62 / 4.5%);
   --sheet-grid-major: rgb(26 42 62 / 9%);
   --sheet-pos-tint: rgb(35 122 75 / 5%);
   --sheet-neg-tint: rgb(194 57 66 / 5%);
-  --sheet-line-stroke: #1b212b;
+  --sheet-line-stroke: var(--text-primary);
   --sheet-shadow-band: rgb(246 247 249 / 86%);
   min-height: 100vh;
   background-color: var(--sheet-bg);
@@ -19,17 +19,10 @@
   font-family: var(--snn-font-body);
 }
 :global(html[data-theme="dark"]) .page {
-  --sheet-bg: #151515;
-  --sheet-paper: #1d1d1c;
-  --sheet-ink: #e8e8e2;
-  --sheet-secondary: #bcbcb5;
-  --sheet-muted: #999992;
-  --sheet-rule: #393936;
   --sheet-grid: rgb(232 232 226 / 4%);
   --sheet-grid-major: rgb(232 232 226 / 8%);
   --sheet-pos-tint: rgb(121 255 139 / 5.5%);
   --sheet-neg-tint: rgb(255 95 101 / 5.5%);
-  --sheet-line-stroke: #e8e8e2;
   --sheet-shadow-band: rgb(21 21 21 / 86%);
 }
 .page *, .page *::before, .page *::after { box-sizing: border-box; }

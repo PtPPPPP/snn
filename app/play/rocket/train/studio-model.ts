@@ -40,8 +40,23 @@ export function cellBlend(cell: Cell, reveal: number) {
   const count = boards[cell.layer].cols * boards[cell.layer].rows;
   return Math.max(0, Math.min(1, reveal * count - index));
 }
-export function heat(value: number, limit: number) {
-  const palette = value < 0 ? [[236,240,241],[119,192,191],[62,132,160],[69,86,148]] : [[236,240,241],[238,203,134],[220,139,101],[179,85,112]];
+export type HeatmapTheme = 'light' | 'dark';
+const LIGHT_PALETTE = {
+  neg: [[236, 240, 241], [119, 192, 191], [62, 132, 160], [69, 86, 148]],
+  pos: [[236, 240, 241], [238, 203, 134], [220, 139, 101], [179, 85, 112]],
+} as const;
+const DARK_PALETTE = {
+  neg: [[37, 37, 36], [56, 116, 142], [90, 166, 192], [134, 184, 232]],
+  pos: [[37, 37, 36], [148, 112, 62], [204, 134, 88], [232, 120, 112]],
+} as const;
+export function heat(value: number, limit: number, theme: HeatmapTheme = 'light') {
+  const source = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const palette = value < 0 ? source.neg : source.pos;
   const t = Math.min(1, Math.abs(value) / Math.max(limit, 1e-8)) * 3, n = Math.min(2, Math.floor(t));
-  return `rgb(${palette[n].map((v,i) => Math.round(v + (palette[n+1][i]-v)*(t-n))).join(',')})`;
+  return `rgb(${palette[n].map((v, i) => Math.round(v + (palette[n + 1][i] - v) * (t - n))).join(',')})`;
+}
+export function heatLegendStops(theme: HeatmapTheme = 'light') {
+  const source = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const toRgb = (rgb: readonly [number, number, number]) => `rgb(${rgb.join(',')})`;
+  return [toRgb(source.neg[3]), toRgb(source.neg[2]), toRgb(source.neg[1]), toRgb(source.neg[0]), toRgb(source.pos[1]), toRgb(source.pos[2]), toRgb(source.pos[3])];
 }

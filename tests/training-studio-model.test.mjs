@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boards,cellBox,cellBlend,dependencies,hitCell,phaseStep,playback,revealFor} from '../app/play/rocket/train/studio-model.ts';
+import {boards,cellBox,cellBlend,dependencies,heat,heatLegendStops,hitCell,phaseStep,playback,revealFor} from '../app/play/rocket/train/studio-model.ts';
 
 test('phase stepping traverses every stage and reaches the final updated weights',()=>{
   assert.equal(phaseStep(0,-1,50),0);
@@ -44,4 +44,19 @@ test('update sweep reveals single weights in column-major order and exact endpoi
   const end=playback(600,50);
   assert.deepEqual(end,{round:49,phase:2,part:1,layer:0});
   assert.equal(cellBlend({layer:0,row:127,col:6},revealFor(0,end.phase,end.part)),1);
+});
+
+test('heatmap color scales stay consistent across light and dark themes and match legend stops', () => {
+  assert.equal(heat(0, 0.5, 'light'), 'rgb(236,240,241)');
+  assert.equal(heat(0, 0.5, 'dark'), 'rgb(37,37,36)');
+  assert.notEqual(heat(-0.5, 0.5, 'dark'), heat(0, 0.5, 'dark'));
+  assert.notEqual(heat(0.5, 0.5, 'dark'), heat(0, 0.5, 'dark'));
+  assert.notEqual(heat(-0.5, 0.5, 'dark'), heat(0.5, 0.5, 'dark'));
+  // Clamping beyond limit yields identical extreme stop
+  assert.equal(heat(5, 0.5, 'dark'), heat(0.5, 0.5, 'dark'));
+  assert.equal(heat(-5, 0.5, 'dark'), heat(-0.5, 0.5, 'dark'));
+  const darkStops = heatLegendStops('dark');
+  assert.equal(darkStops[3], 'rgb(37,37,36)');
+  assert.equal(darkStops[0], heat(-0.5, 0.5, 'dark'));
+  assert.equal(darkStops[6], heat(0.5, 0.5, 'dark'));
 });

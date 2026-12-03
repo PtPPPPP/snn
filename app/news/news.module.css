@@ -5,9 +5,9 @@
 }
 
 .container {
-  max-width: 1248px;
+  max-width: var(--snn-frame-max, 1408px);
   margin: 0 auto;
-  padding: 0 32px;
+  padding: 0 var(--snn-frame-gutter, 32px);
 }
 
 .breadcrumb {
@@ -82,7 +82,7 @@
 .statusCard {
   min-width: 0;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-3);
+  border-radius: var(--radius-1);
   background: var(--surface-1);
   padding: 18px 20px;
   display: flex;
@@ -195,22 +195,23 @@
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid var(--border-default);
-  border-radius: var(--snn-radius-pill, 999px);
+  border-radius: var(--radius-1);
   background: var(--surface-1);
   color: var(--text-secondary);
   font-size: 0.8125rem;
   transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
 }
 
-.filterChip:hover {
+.filterChip:hover:not(:disabled) {
+  background: var(--surface-2);
   border-color: var(--border-active);
   color: var(--text-primary);
 }
 
 .filterChip[data-active='true'] {
-  background: var(--snn-control);
-  border-color: transparent;
-  color: var(--snn-control-text);
+  background: var(--control-fill);
+  border-color: var(--control-fill);
+  color: var(--control-ink);
 }
 
 .filterChip small {
@@ -371,7 +372,7 @@
   margin: 28px 0;
   padding: 28px 24px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-3);
+  border-radius: var(--radius-1);
   background: var(--surface-1);
 }
 

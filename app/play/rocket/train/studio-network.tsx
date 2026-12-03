@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Policy } from '../../../../lib/rocket/physics.mjs';
-import { boards, cellBox, dependencies, heat, hitCell, revealFor, type Cell } from './studio-model';
+import { boards, cellBox, dependencies, heat, hitCell, revealFor, type Cell, type HeatmapTheme } from './studio-model';
 import s from './studio.module.css';
 
 // Cull faint connections before constructing drawable paths. Data stays complete.
 const MIN_CONTRIBUTION = .18;
 
-export default function StudioNetwork({ initial, before, after, inputs, selected, focused, lossSelected, onLossSelect, phase, part, activeLayer, limit, terms, signals, activations, onSelect }: {
+export default function StudioNetwork({ initial, before, after, inputs, selected, focused, lossSelected, onLossSelect, phase, part, activeLayer, limit, terms, signals, activations, theme = 'light', onSelect }: {
   initial: Policy; before: Policy; after: Policy; inputs: number[]; selected: Cell; focused:boolean; lossSelected:boolean; onLossSelect:()=>void;
-  phase: number; part: number; activeLayer: number; limit: number; terms: number[]; signals:number[][]; activations:number[][]; onSelect: (cell: Cell) => void;
+  phase: number; part: number; activeLayer: number; limit: number; terms: number[]; signals:number[][]; activations:number[][]; theme?: HeatmapTheme; onSelect: (cell: Cell) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null), svg = useRef<SVGSVGElement>(null);
   const scroller=useRef<HTMLDivElement>(null);
@@ -51,13 +51,13 @@ export default function StudioNetwork({ initial, before, after, inputs, selected
         const c = field.getContext('2d')!;
         for (let row=0;row<128;row++) for (let col=0;col<field.width;col++) {
           const j=l===2?0:row,i=l===2?row:col;
-          c.fillStyle=heat(model.layers[l].weight[j][i]-initial.layers[l].weight[j][i],limit);c.fillRect(col,row,1,1);
+          c.fillStyle=heat(model.layers[l].weight[j][i]-initial.layers[l].weight[j][i],limit,theme);c.fillRect(col,row,1,1);
         }
         ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(field,b.x,b.y,b.w,b.h);
       });
       return image;
     });
-  }, [before,after,initial,limit]);
+  }, [before,after,initial,limit,theme]);
   useEffect(() => {
     const ctx=canvas.current?.getContext('2d');if(!ctx||!images.length)return;
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,1880,840);ctx.drawImage(images[0],0,0);ctx.scale(2,2);
@@ -67,9 +67,9 @@ export default function StudioNetwork({ initial, before, after, inputs, selected
       ctx.save();ctx.beginPath();ctx.rect(b.x,b.y,column*w,b.h);if(column<cols)ctx.rect(b.x+column*w,b.y,w,row*h);ctx.clip();ctx.drawImage(images[1],0,0,940,420);ctx.restore();
       if(column<cols){ctx.save();ctx.globalAlpha=total-n;ctx.beginPath();ctx.rect(b.x+column*w,b.y+row*h,w,h);ctx.clip();ctx.drawImage(images[1],0,0,940,420);ctx.restore();}
     });
-    if(lossSelected){ctx.save();ctx.fillStyle='#fafbfd';ctx.globalAlpha=.48;boards.forEach((b,l)=>{if(l!==activeLayer)ctx.fillRect(b.x,b.y,b.w,b.h);});ctx.restore();}
+    if(lossSelected){ctx.save();ctx.fillStyle=theme==='dark'?'#1d1d1c':'#fafbfd';ctx.globalAlpha=.48;boards.forEach((b,l)=>{if(l!==activeLayer)ctx.fillRect(b.x,b.y,b.w,b.h);});ctx.restore();}
     if(connections){ctx.save();ctx.globalAlpha=(focused||lossSelected)?.05:.42;ctx.drawImage(connections,0,0,940,420);ctx.restore();}
-  },[images,phase,part,connections,focused,lossSelected,activeLayer]);
+  },[images,phase,part,connections,focused,lossSelected,activeLayer,theme]);
   const target=cellBox(selected),deps=dependencies(selected);
   const largest=terms.reduce((best,v,i)=>Math.abs(v)>Math.abs(terms[best]??0)?i:best,0);
   const strongColor=terms[largest]>=0?'#4c819d':'#ac7c62';
@@ -134,8 +134,8 @@ export default function StudioNetwork({ initial, before, after, inputs, selected
           </g>)}
         </>:<><path d={lossPath} fill="none" stroke="#8b779c" strokeWidth="1"/><path d={lossPath} fill="none" stroke="#755c89" strokeWidth="1.8" pathLength="100" strokeDasharray="10 90" strokeDashoffset={10-part*110}/></>}
       </g>}
-      {focused&&<g pointerEvents="none"><rect data-studio-selected x={target.x} y={target.y} width={target.width} height={target.height} fill="#fff" fillOpacity=".5" stroke="#294e6a" strokeWidth="1.3"/>
-        <path d={`M ${target.x+target.width/2-5} ${target.y-5} h 10 M ${target.x+target.width/2} ${target.y-10} v 5`} stroke="#294e6a" strokeWidth="1"/>
+      {focused&&<g pointerEvents="none"><rect data-studio-selected x={target.x} y={target.y} width={target.width} height={target.height} fill={theme==='dark'?'#e8e8e2':'#fff'} fillOpacity=".5" stroke={theme==='dark'?'#72b5e8':'#294e6a'} strokeWidth="1.3"/>
+        <path d={`M ${target.x+target.width/2-5} ${target.y-5} h 10 M ${target.x+target.width/2} ${target.y-10} v 5`} stroke={theme==='dark'?'#72b5e8':'#294e6a'} strokeWidth="1"/>
       </g>}
       {boards.map((b,l)=><rect key={l} data-studio-layer={l} x={b.x} y={b.y} width={b.w} height={b.h} fill="transparent" style={{touchAction:'none',cursor:'crosshair'}} onPointerDown={e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);pick(e,l);}} onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))pick(e,l);}} onPointerUp={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}/>)}
       <text x="65" y="375" className={s.columnMeta}>标准化后</text>

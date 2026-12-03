@@ -131,7 +131,7 @@
   .nav{min-height:var(--snn-control-size)}
   .settings>div{max-height:calc(var(--snn-block-step) * 37);overflow:auto}
 }
-.page{min-height:calc(100svh - 113px);padding:calc(var(--snn-block-step) * 3) calc(var(--snn-inline-step) * 7) calc(var(--snn-block-step) * 4)}.cockpit{max-width:calc(var(--snn-inline-step) * 316);margin-inline:auto;min-height:0}.sessionTools{display:flex;justify-content:space-between;align-items:center;font-size:var(--snn-type-meta);color:var(--snn-text-muted);margin-bottom:calc(var(--snn-block-step) * 2)}.sessionTools button{min-height:var(--snn-control-size);padding:var(--snn-block-step) calc(var(--snn-inline-step) * 3);border:1px solid var(--snn-border);border-radius:var(--snn-radius-sm);color:var(--snn-text-secondary)}@media(max-width:700px){.page{padding:calc(var(--snn-block-step) * 2) calc(var(--snn-inline-step) * 4) calc(var(--snn-block-step) * 4)}}
+.page{min-height:calc(100svh - var(--snn-shell-height));padding:16px var(--snn-frame-gutter,32px) 24px}.cockpit{max-width:calc(var(--snn-frame-max,1408px) - 64px);margin-inline:auto;min-height:0}.footer{max-width:calc(var(--snn-frame-max,1408px) - 64px);margin:24px auto 0}.sessionTools{display:flex;justify-content:space-between;align-items:center;font-size:var(--snn-type-meta);color:var(--snn-text-muted);margin-bottom:calc(var(--snn-block-step) * 2)}.sessionTools button{min-height:var(--snn-control-size);padding:var(--snn-block-step) calc(var(--snn-inline-step) * 3);border:1px solid var(--snn-border);border-radius:var(--radius-1);color:var(--snn-text-secondary)}.hudTitle{display:flex;align-items:center;gap:8px}.hudTag{font-family:var(--snn-font-mono);font-size:10px;color:var(--text-muted);border:1px solid var(--border-default);border-radius:var(--radius-1);padding:1px 5px}@media(max-width:1050px){.page{padding:14px 24px 24px}}@media(max-width:700px){.page{padding:10px 16px 24px}}
 
 /* Recovery cockpit shares the inference workbench's fine-line visual language. */
 .page { --flight-ink: var(--accent); --flight-line: var(--border-default); --flight-wash: var(--surface-2); --flight-muted: var(--text-secondary); }
@@ -139,11 +139,12 @@
 .sessionTools > span { font-weight: 400; color: var(--flight-ink); }
 .sessionTools button, .nextButton, .settings select { border: 1px solid var(--flight-line); border-radius: var(--radius-2); color: var(--flight-ink); background: var(--snn-bg); }
 .modeBar { gap: 0; border-color: var(--flight-line); }
-.modeBar button { flex: 1; color: var(--flight-muted); }
-.modeBar button[aria-pressed=true] { color: var(--flight-ink); background: var(--flight-wash); border-bottom-color: var(--flight-ink); font-weight: 400; }
-.mission h1 { color: var(--text-primary); font-weight: 400; letter-spacing: 0; }
+.modeBar button { flex: 1; appearance: none; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--text-secondary); }
+.modeBar button:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-2); }
+.modeBar button[aria-pressed=true] { color: var(--text-primary); background: var(--surface-2); border-bottom-color: var(--accent); font-weight: 600; }
+.mission h1 { color: var(--text-primary); font-weight: 500; letter-spacing: -.02em; }
 .mission p, .settings summary { color: var(--flight-muted); }
-.settings > div { border-color: var(--flight-line); border-radius: var(--radius-2); background: var(--snn-bg); }
+.settings > div { border-color: var(--flight-line); border-radius: var(--radius-1); background: var(--snn-bg); }
 .page button { transition: background-color 140ms, border-color 140ms, color 140ms; }
 .page button:hover:not(:disabled) { background: var(--flight-wash); border-color: var(--accent); color: var(--flight-ink); }
 .page button:focus-visible, .page select:focus-visible, .page input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -154,15 +155,16 @@
 .controlLabel { color: var(--flight-muted); }
 .controlLabel label { color: var(--flight-ink); }
 .controlLabel output { font-weight: 400; color: var(--flight-ink); font-variant-numeric: tabular-nums; }
-.balanceReadout { color: var(--flight-ink); background: var(--flight-wash); border-bottom: 2px solid var(--accent); padding: var(--snn-block-step) calc(var(--snn-inline-step) * 2); font-weight: 400; }
-.aiReadout { color: var(--flight-ink); }
+.balanceReadout { color: var(--role-human); background: var(--flight-wash); border-bottom: 2px solid var(--role-human); padding: var(--snn-block-step) calc(var(--snn-inline-step) * 2); font-weight: 400; }
+.aiReadout { color: var(--role-ai) !important; }
 .track { height: 4px; background: var(--border-default); }
-.track > i { background: var(--accent); }
-.track b { background: var(--flight-ink); border: 3px solid var(--snn-bg); border-radius: 4px; box-shadow: 0 0 0 1px var(--accent); width: 16px; height: calc(var(--snn-block-step) * 4); }
+.track > i { background: var(--role-human); }
+.track b { background: var(--role-human); border: 3px solid var(--snn-bg); border-radius: 4px; box-shadow: 0 0 0 1px var(--role-human); width: 16px; height: calc(var(--snn-block-step) * 4); }
 .track:before { background: repeating-linear-gradient(90deg,var(--flight-line) 0 1px,transparent 1px 10%); }
-.track > .hoverMarker > i { background: var(--flight-ink); }
-.hoverMarker em { background: var(--flight-ink); border-radius: 3px; font-weight: 400; }
-.aiMarker em { color: var(--flight-ink); }
+.track > .hoverMarker > i { background: var(--role-human); }
+.hoverMarker em { background: var(--role-human); border-radius: 3px; font-weight: 400; }
+.aiMarker i { background: var(--role-ai); }
+.aiMarker em { color: var(--role-ai); }
 .actionRow { padding-top: var(--snn-block-step); }
 .startButton { border-radius: var(--radius-2); background: var(--flight-ink); border-color: var(--flight-ink); color:var(--snn-control-text); }
 .page .startButton:hover:not(:disabled) { background: var(--text-primary); border-color: var(--text-primary); color:var(--snn-control-text); }

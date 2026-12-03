@@ -1,13 +1,25 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from '../../../_sections/IntentLink';
 import { loadPPORecord, traceNormalized, type PPORecord } from '../../../../lib/rocket/ppo-record';
 import StudioNetwork from './studio-network';
 import UpdatePlayground from './update-playground';
 import RocketTutor, {type TutorSnapshot} from '../explain/rocket-tutor';
-import { cellBlend, dependencies, heat, playback, phaseStep, revealFor, type Cell } from './studio-model';
+import { cellBlend, dependencies, heat, playback, phaseStep, revealFor, type Cell, type HeatmapTheme } from './studio-model';
 import s from './studio.module.css';
 import lesson from '../explain/lesson.module.css';
+
+function subscribeStudioTheme(onStoreChange: () => void) {
+  window.addEventListener('snn-theme-change', onStoreChange);
+  window.addEventListener('storage', onStoreChange);
+  return () => {
+    window.removeEventListener('snn-theme-change', onStoreChange);
+    window.removeEventListener('storage', onStoreChange);
+  };
+}
+function getStudioTheme(): HeatmapTheme {
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+}
 
 const names=['第一隐藏层','第二隐藏层','输出层'];
 const number=(v:number)=>v!==0&&Math.abs(v)<.0001?v.toExponential(2):v.toFixed(4);
@@ -18,6 +30,7 @@ export default function TrainingStudio() {
   return <Studio data={data}/>;
 }
 function Studio({data}:{data:PPORecord}) {
+  const theme=useSyncExternalStore(subscribeStudioTheme,getStudioTheme,():HeatmapTheme=>'light');
   const [time,setTime]=useState(0),[speed,setSpeed]=useState(1),[playing,setPlaying]=useState(false);
   const [selected,setSelected]=useState<Cell>({layer:1,row:63,col:63}),[sampleIndex,setSampleIndex]=useState(0);
   const [focused,setFocused]=useState(false),[lossSelected,setLossSelected]=useState(false);
@@ -59,7 +72,7 @@ function Studio({data}:{data:PPORecord}) {
           <div className={s.transportFoot}><div><button onClick={()=>{setSpeed(32);setPlaying(true);}}>快速总览</button><button onClick={()=>{setSpeed(1);setPlaying(true);}}>慢速细看</button></div><div><button aria-label="上一轮" onClick={()=>seek((state.round-1)*12)}>←</button><button aria-label="下一轮" onClick={()=>seek((state.round+1)*12)}>→</button><button onClick={()=>seek(0)}>重播</button></div></div>
         </div>
         <div className={s.diagramHint}><span>{lossSelected?'全网反馈 · 从损失端逐层传回':focused?'聚焦所选权重 · 弱分支不绘制':'保留主要反传路径 · 低贡献连线已隐藏'}</span>{focused?<button onClick={()=>{setFocused(false);setLossSelected(false);}}>取消聚焦</button>:<button onClick={()=>setFocused(true)}>聚焦当前格</button>}</div>
-        <StudioNetwork initial={data.models[0]} before={before} after={after} inputs={sample.inputs} selected={selected} focused={focused&&!lossSelected} lossSelected={lossSelected} onLossSelect={()=>{setLossSelected(true);setFocused(true);}} phase={state.phase} part={state.part} activeLayer={state.layer} limit={limit} terms={terms} signals={signals} activations={trace.activations} onSelect={select}/>
+        <StudioNetwork initial={data.models[0]} before={before} after={after} inputs={sample.inputs} selected={selected} focused={focused&&!lossSelected} lossSelected={lossSelected} onLossSelect={()=>{setLossSelected(true);setFocused(true);}} phase={state.phase} part={state.part} activeLayer={state.layer} limit={limit} terms={terms} signals={signals} activations={trace.activations} theme={theme} onSelect={select}/>
         <div className={s.legend}><span>热图：权重变化</span><span>减少</span><i/><span>增加</span><small>连线：蓝正 / 棕负 · 隐藏低于本组最大贡献 18% 的线</small></div>
         <div className={s.pickers}><label>查看层<select aria-label="选择网络层" value={layer} onChange={e=>select({layer:Number(e.target.value),row:Number(e.target.value)===2?0:63,col:Number(e.target.value)===0?3:63})}>{names.map((name,i)=><option key={name} value={i}>{name}</option>)}</select></label><label>神经元<select aria-label="选择神经元编号" value={row} onChange={e=>select({...selected,row:Number(e.target.value)})}>{Array.from({length:layer===2?1:128},(_,i)=><option key={i} value={i}>{i+1} 号</option>)}</select></label><label>输入连线<select aria-label="选择权重连线" value={col} onChange={e=>select({...selected,col:Number(e.target.value)})}>{Array.from({length:layer===0?7:128},(_,i)=><option key={i} value={i}>{i+1} 号</option>)}</select></label></div>
       </section>
@@ -73,7 +86,7 @@ function Studio({data}:{data:PPORecord}) {
         </section>:<>
         <div className={s.inspectHeading}><span className={s.eyebrow}>当前权重</span><h2>看清这一格</h2><p>{names[layer]} · 权重 [{row+1}, {col+1}]</p></div>
         <div className={s.weightHero}><span>这一轮的变化</span><strong data-weight-value>{number(old+delta*blend)}</strong><div className={s.change}><span>{number(old)}</span><span>→</span><span>{number(next)}</span></div><small>{blend===0?'扫描前':blend===1?'扫描后':'正在更新'} · 实际改变量 <b>{delta>=0?'+':''}{number(delta)}</b></small></div>
-        <details className={s.lens}><summary>局部放大 · 可点选相邻权重</summary><div style={{gridTemplateColumns:`repeat(${lensCols},1fr)`}}>{Array.from({length:lensRows*lensCols},(_,n)=>{const r=rowStart+Math.floor(n/lensCols),c=colStart+n%lensCols,cell={layer,row:r,col:c},t=cellBlend(cell,revealFor(layer,state.phase,state.part)),w=before.layers[layer].weight[r][c]+(after.layers[layer].weight[r][c]-before.layers[layer].weight[r][c])*t,change=w-data.models[0].layers[layer].weight[r][c];return <button key={`${r}-${c}`} data-lens-selected={r===row&&c===col} style={{background:heat(change,limit)}} aria-label={`选择权重 ${r+1} 行 ${c+1} 列`} onClick={()=>select(cell)}><span>{r+1},{c+1}</span></button>;})}</div></details>
+        <details className={s.lens}><summary>局部放大 · 可点选相邻权重</summary><div style={{gridTemplateColumns:`repeat(${lensCols},1fr)`}}>{Array.from({length:lensRows*lensCols},(_,n)=>{const r=rowStart+Math.floor(n/lensCols),c=colStart+n%lensCols,cell={layer,row:r,col:c},t=cellBlend(cell,revealFor(layer,state.phase,state.part)),w=before.layers[layer].weight[r][c]+(after.layers[layer].weight[r][c]-before.layers[layer].weight[r][c])*t,change=w-data.models[0].layers[layer].weight[r][c];return <button key={`${r}-${c}`} data-lens-selected={r===row&&c===col} style={{background:heat(change,limit,theme)}} aria-label={`选择权重 ${r+1} 行 ${c+1} 列`} onClick={()=>select(cell)}><span>{r+1},{c+1}</span></button>;})}</div></details>
         <details className={s.details}><summary>查看反馈与梯度计算</summary><p>{source?layer===1?`输出权重 [1, ${source.col+1}] 把反馈传来，图中继续展开它经过所选连接传向前层的分支。`:`后层第 ${row+1} 列的 128 条路径共同传回反馈。每条相关线都按当前样本的反传贡献绝对值显示深浅。`:'飞行反馈形成策略损失，再求出输出对损失的影响。'}</p>{source&&<div className={s.pathCaption}>W{source.layer+1}[{source.row+1}, {source.col+1}]<span>→</span>W{layer+1}[{row+1}, {col+1}]</div>}
         <section className={s.explanation}><p>反馈 × 本层的变化系数 × 前向输入</p><div className={s.equation}><span>{number(neuronGradient)} × {number(activationFactor)} × {number(input)}</span><strong>= {number(sampleGradient)}</strong></div><small>这是当前样本对该权重梯度的贡献。</small></section>
         <details className={s.details}><summary>梯度怎样变成实际改变量？</summary><p>所有样本的贡献相加得到整批梯度。记录中的本轮初始梯度为 {number(round.gradient[layer].weight[row][col])}。Adam 经过多个小批次更新，上面的旧值和新值是本轮真实端点，不能用这个初始梯度直接乘学习率代替。</p></details></details>
