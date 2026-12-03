@@ -2,15 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import IntentLink from '../../_sections/IntentLink';
-import {
-  coordinate,
-  fmt,
-  splitSamples,
-  trace,
-  type CourseModel,
-} from '../../../lib/learning/geometry-course';
 import { valueColor } from '../../../lib/design/value-color';
 import s from './calibrated-sheet.module.css';
+
+type Point = [number, number];
+type Sample = { point: Point; label: 0 | 1 };
+
+const SPLIT_SAMPLES: Sample[] = [
+  { point: [0.125, 0.125], label: 0 },
+  { point: [0.125, 0.375], label: 0 },
+  { point: [0.25, 0.25], label: 0 },
+  { point: [0.375, 0.125], label: 0 },
+  { point: [0.625, 0.75], label: 1 },
+  { point: [0.75, 0.625], label: 1 },
+  { point: [0.875, 0.875], label: 1 },
+  { point: [0.875, 0.625], label: 1 },
+];
+
+const coordinate = (n: number) => 2 * n - 1;
+const fmt = (n: number) => (Math.abs(n) < 0.00005 ? '0' : Number(n.toFixed(4)).toString());
 
 const CX = 500;
 const CY = 250;
@@ -45,45 +55,38 @@ export default function HeroPoster() {
   const prevLabelsRef = useRef<(0 | 1)[] | null>(null);
   const prevSolvedRef = useRef(false);
 
-  const model: CourseModel = useMemo(() => {
+  const [w1, w2] = useMemo(() => {
     const rad = (angleDeg * Math.PI) / 180;
-    return {
-      linear: [Math.cos(rad), Math.sin(rad), 0],
-      hinge: [1, 1, 0],
-      gain: 0,
-      activation: 'linear',
-    };
+    return [Math.cos(rad), Math.sin(rad)] as const;
   }, [angleDeg]);
 
-  const w1 = model.linear[0];
-  const w2 = model.linear[1];
-
   const evaluated = useMemo(() => {
-    return splitSamples.map((sample, index) => {
+    return SPLIT_SAMPLES.map((sample, index) => {
       const x1 = coordinate(sample.point[0]);
       const x2 = coordinate(sample.point[1]);
-      const result = trace(model, sample.point);
-      const correct = result.label === sample.label;
+      const score = w1 * x1 + w2 * x2;
+      const predLabel: 0 | 1 = score >= 0 ? 1 : 0;
+      const correct = predLabel === sample.label;
       // Foot of perpendicular onto w1*x1 + w2*x2 = 0 (since ||w|| = 1)
-      const footX1 = x1 - result.s * w1;
-      const footX2 = x2 - result.s * w2;
+      const footX1 = x1 - score * w1;
+      const footX2 = x2 - score * w2;
       const [px, py] = toSvg(x1, x2);
       const [fx, fy] = toSvg(footX1, footX2);
       return {
         index,
         trueLabel: sample.label,
-        predLabel: result.label,
+        predLabel,
         correct,
         x1,
         x2,
-        s: result.s,
+        s: score,
         px,
         py,
         fx,
         fy,
       };
     });
-  }, [model, w1, w2]);
+  }, [w1, w2]);
 
   const misclassified = evaluated.filter((item) => !item.correct).length;
   const solved = misclassified === 0;
@@ -205,7 +208,12 @@ export default function HeroPoster() {
               <span>2 → 1 线性网络</span>
               <span>s = w₁x₁ + w₂x₂</span>
             </div>
-            <svg className={s.miniNetSvg} viewBox="0 0 224 76" aria-label={`2 到 1 线性网络，w1=${fmt(w1)}，w2=${fmt(w2)}`}>
+            <svg
+              className={s.miniNetSvg}
+              data-snn-mini-network="true"
+              viewBox="0 0 224 76"
+              aria-label={`2 到 1 线性网络，w1=${fmt(w1)}，w2=${fmt(w2)}`}
+            >
               {/* Character dotted connections */}
               <text x="86" y="25" fill={w1Color} fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 · · {w1 >= 0 ? '+' : '−'} · ·
@@ -250,6 +258,7 @@ export default function HeroPoster() {
           <svg
             ref={svgRef}
             className={s.fieldSvg}
+            data-snn-hero-field="true"
             viewBox="0 0 1000 500"
             preserveAspectRatio="xMidYMid meet"
             role="img"
@@ -514,7 +523,7 @@ export default function HeroPoster() {
               SNN AI 工作台
             </IntentLink>
           </div>
-          <a href="#live-works" className={s.scrollHint}>
+          <a href="#learning-lab" className={s.scrollHint}>
             ↓ 向下看正在运行的现场
           </a>
         </div>

@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import IntentLink from '../../_sections/IntentLink';
 import { activities, projects } from '../../_sections/data';
-import { DT, initialState, policyThrottle, step, type Policy } from '../../../lib/rocket/physics.mjs';
+import type { Policy } from '../../../lib/rocket/physics.mjs';
 import s from './calibrated-sheet.module.css';
+
+type PhysicsMod = typeof import('../../../lib/rocket/physics.mjs');
 
 type RocketPoint = {
   t: number;
@@ -39,24 +41,24 @@ const PROJECT_CONTRIBUTORS: Record<string, { roles: string[]; starter: string }>
 };
 
 const COURSE_MILESTONES = [
-  { num: '01', label: '绕中心旋转', href: '/learn/neural-networks#classification-demo' },
+  { num: '01', label: '绕中心旋转', href: '/learn/neural-networks' },
   { num: '06', label: '为什么需要偏置 b', href: '/learn/neural-networks#center-limit' },
   { num: '10', label: '梯度怎样调参数', href: '/learn/neural-networks#backprop' },
   { num: '11', label: '线性模型的局限', href: '/learn/neural-networks#linear-limit' },
   { num: '13', label: '用 ReLU 折出曲线', href: '/learn/neural-networks#nonlinear-space' },
 ];
 
-function simulateEnergyPpo(model: Policy): RocketSim {
-  let state = initialState(50);
+function simulateEnergyPpo(model: Policy, physics: PhysicsMod): RocketSim {
+  let state = physics.initialState(50);
   let throttle = 0;
   let firstBurnHeight: number | null = null;
   const points: RocketPoint[] = [{ t: state.t, h: state.h, v: state.v, fuel: state.fuel, thrust: state.thrust }];
 
   for (let i = 0; i < 1500 && !state.result; i++) {
     if (i % 5 === 0) {
-      throttle = policyThrottle(state, model);
+      throttle = physics.policyThrottle(state, model);
     }
-    state = step(state, throttle, DT);
+    state = physics.step(state, throttle, physics.DT);
     if (firstBurnHeight === null && state.thrust > 5) {
       firstBurnHeight = state.h;
     }
@@ -75,19 +77,27 @@ function simulateEnergyPpo(model: Policy): RocketSim {
   };
 }
 
-export default function LiveWorksSections() {
+export default function LiveWorksSections({
+  footerSubtitle = 'SMART NEURAL NETWORK / 学生共建',
+}: {
+  footerSubtitle?: string;
+}) {
   const [sim, setSim] = useState<RocketSim | null>(null);
   const [rocketError, setRocketError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/rocket/energy.json', { signal: controller.signal })
-      .then((res) => {
+    Promise.all([
+      fetch('/rocket/energy.json', { signal: controller.signal }).then((res) => {
         if (!res.ok) throw new Error('模型权重未能加载');
         return res.json() as Promise<Policy>;
-      })
-      .then((policy) => {
-        setSim(simulateEnergyPpo(policy));
+      }),
+      import('../../../lib/rocket/physics.mjs'),
+    ])
+      .then(([policy, physics]) => {
+        if (!controller.signal.aborted) {
+          setSim(simulateEnergyPpo(policy, physics));
+        }
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return;
@@ -125,7 +135,7 @@ export default function LiveWorksSections() {
   return (
     <main className={s.mainWrap}>
       {/* 01 / 正在运行的现场 */}
-      <section className={s.section} id="live-works" aria-labelledby="live-works-title">
+      <section className={s.section} id="learning-lab" aria-labelledby="live-works-title">
         <div className={s.sectionHead}>
           <span className={s.sectionCode}>01 / LIVE WORKS</span>
           <h2 id="live-works-title">正在运行的现场</h2>
@@ -299,7 +309,7 @@ export default function LiveWorksSections() {
       </section>
 
       {/* 02 / 谁在做，做了什么 */}
-      <section className={s.section} id="projects-people" aria-labelledby="projects-people-title">
+      <section className={s.section} id="projects" aria-labelledby="projects-people-title">
         <div className={s.sectionHead}>
           <span className={s.sectionCode}>02 / PROJECTS × PEOPLE</span>
           <h2 id="projects-people-title">谁在做，做了什么</h2>
@@ -358,7 +368,7 @@ export default function LiveWorksSections() {
       </section>
 
       {/* 03 / 社团节奏与加入 */}
-      <section className={s.section} id="cadence-join" aria-labelledby="cadence-join-title">
+      <section className={s.section} id="activities" aria-labelledby="cadence-join-title">
         <div className={s.sectionHead}>
           <span className={s.sectionCode}>03 / CADENCE & JOIN</span>
           <h2 id="cadence-join-title">从一次小课到一次交付</h2>
@@ -375,7 +385,7 @@ export default function LiveWorksSections() {
           ))}
         </div>
 
-        <div className={s.dispatchRow}>
+        <div id="join" className={s.dispatchRow}>
           <div className={s.dispatchCopy}>
             <span className={s.sectionCode}>JOIN / SNN</span>
             <h2>带上一个问题，来参加入社笔试。</h2>
@@ -412,7 +422,7 @@ export default function LiveWorksSections() {
 
       <footer className={s.footer}>
         <strong style={{ color: 'var(--sheet-ink)', fontWeight: 600 }}>SNN</strong>
-        <span className={s.mono}>SMART NEURAL NETWORK / 坐标实验台原型</span>
+        <span className={s.mono}>{footerSubtitle}</span>
         <a href="mailto:1074897559@qq.com">联系邮箱</a>
         <a href="https://github.com/PtPPPPP" target="_blank" rel="noreferrer">
           GitHub ↗

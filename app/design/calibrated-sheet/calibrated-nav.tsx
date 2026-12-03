@@ -5,6 +5,7 @@ import IntentLink from '../../_sections/IntentLink';
 import { projects } from '../../_sections/data';
 import { readVisitedLabs } from '../../../lib/ai-handoff';
 import { BRAND_LOGO } from '../../../lib/site';
+import p from './prototype-only.module.css';
 import s from './calibrated-sheet.module.css';
 
 export type PrototypeView = 'home' | 'inner';
@@ -171,11 +172,11 @@ export default function CalibratedNav({
   const contextText = visitorMode === 'member' ? `继续：${latestLabLabel} ↗` : '参加入社笔试 ↗';
 
   return (
-    <header className={s.navShell}>
-      <div className={s.navBar}>
+    <header className={p.navShell}>
+      <div className={p.navBar}>
         <IntentLink
           href="/design/calibrated-sheet"
-          className={s.brand}
+          className={p.brand}
           onClick={(event) => {
             if (view !== 'home') {
               event.preventDefault();
@@ -184,26 +185,26 @@ export default function CalibratedNav({
           }}
         >
           <img src={BRAND_LOGO.src} alt="" width={28} height={28} />
-          <span className={s.brandText}>
+          <span className={p.brandText}>
             <span>SNN</span>
-            <span className={s.brandTag}>CAL.01</span>
+            <span className={p.brandTag}>CAL.01</span>
           </span>
         </IntentLink>
 
-        <nav className={s.navLinks} aria-label="主导航">
+        <nav className={p.navLinks} aria-label="主导航">
           <IntentLink href="/learn/neural-networks" aria-current={view === 'inner' ? 'page' : undefined}>
             学习
           </IntentLink>
           <IntentLink href="/play/rocket">实验</IntentLink>
           <IntentLink href="/ai">工作台</IntentLink>
           <a
-            href="#projects-people"
+            href="#projects"
             onClick={(event) => {
               if (view !== 'home') {
                 event.preventDefault();
                 onViewChange('home');
                 requestAnimationFrame(() => {
-                  document.getElementById('projects-people')?.scrollIntoView({ behavior: 'smooth' });
+                  document.getElementById('projects')?.scrollIntoView({ behavior: 'smooth' });
                 });
               }
             }}
@@ -212,29 +213,29 @@ export default function CalibratedNav({
           </a>
         </nav>
 
-        <div className={s.navRight}>
+        <div className={p.navRight}>
           <button
             type="button"
-            className={s.quickBtn}
+            className={p.quickBtn}
             onClick={openQuickJump}
             aria-label="快速跳转到实验、课程或仓库"
           >
             <span>跳转</span>
-            <span className={s.quickKbd}>/ · ⌘K</span>
+            <span className={p.quickKbd}>/ · ⌘K</span>
           </button>
 
           <IntentLink
             href={contextHref}
-            className={s.contextPill}
+            className={p.contextPill}
             data-mode={visitorMode}
           >
-            {visitorMode === 'member' && <span className={s.contextDot} aria-hidden="true" />}
+            {visitorMode === 'member' && <span className={p.contextDot} aria-hidden="true" />}
             <span>{contextText}</span>
           </IntentLink>
 
           <button
             type="button"
-            className={s.themeBtn}
+            className={p.themeBtn}
             onClick={toggleTheme}
             aria-pressed={dark}
             aria-label={dark ? '切换为浅色冷纸面' : '切换为深色炭黑示波台'}
@@ -254,7 +255,7 @@ export default function CalibratedNav({
 
           <button
             type="button"
-            className={s.mobileMenuBtn}
+            className={p.mobileMenuBtn}
             aria-expanded={drawerOpen}
             onClick={() => setDrawerOpen((prev) => !prev)}
           >
@@ -264,8 +265,8 @@ export default function CalibratedNav({
       </div>
 
       {/* Mobile collapsible menu */}
-      <div className={s.mobileDrawer} data-open={drawerOpen ? 'true' : 'false'}>
-        <div className={s.mobileDrawerLinks}>
+      <div className={p.mobileDrawer} data-open={drawerOpen ? 'true' : 'false'}>
+        <div className={p.mobileDrawerLinks}>
           <IntentLink href="/learn/neural-networks">学习 · 神经网络</IntentLink>
           <IntentLink href="/play/rocket">实验 · 火箭回收</IntentLink>
           <IntentLink href="/ai">工作台 · SNN AI</IntentLink>
@@ -282,14 +283,14 @@ export default function CalibratedNav({
       </div>
 
       {/* Prototype Inspection Strip */}
-      <div className={s.protoBar} aria-label="原型检视控制条">
-        <div className={s.protoInner}>
-          <div className={s.protoGroup}>
-            <span className={s.protoLabel}>PROTOTYPE /</span>
-            <div className={s.segGroup} role="group" aria-label="切换视图">
+      <div className={p.protoBar} aria-label="原型检视控制条">
+        <div className={p.protoInner}>
+          <div className={p.protoGroup}>
+            <span className={p.protoLabel}>PROTOTYPE /</span>
+            <div className={p.segGroup} role="group" aria-label="切换视图">
               <button
                 type="button"
-                className={s.segBtn}
+                className={p.segBtn}
                 aria-pressed={view === 'home'}
                 onClick={() => onViewChange('home')}
               >
@@ -297,7 +298,7 @@ export default function CalibratedNav({
               </button>
               <button
                 type="button"
-                className={s.segBtn}
+                className={p.segBtn}
                 aria-pressed={view === 'inner'}
                 onClick={() => onViewChange('inner')}
               >
@@ -306,12 +307,12 @@ export default function CalibratedNav({
             </div>
           </div>
 
-          <div className={s.protoGroup}>
-            <span className={s.protoLabel}>访客状态模拟</span>
-            <div className={s.segGroup} role="group" aria-label="模拟访客身份">
+          <div className={p.protoGroup}>
+            <span className={p.protoLabel}>访客状态模拟</span>
+            <div className={p.segGroup} role="group" aria-label="模拟访客身份">
               <button
                 type="button"
-                className={s.segBtn}
+                className={p.segBtn}
                 aria-pressed={visitorMode === 'new'}
                 onClick={() => onVisitorModeChange('new')}
               >
@@ -319,14 +320,14 @@ export default function CalibratedNav({
               </button>
               <button
                 type="button"
-                className={s.segBtn}
+                className={p.segBtn}
                 aria-pressed={visitorMode === 'member'}
                 onClick={() => onVisitorModeChange('member')}
               >
                 回访成员
               </button>
             </div>
-            <IntentLink href="/" className={s.backProd}>
+            <IntentLink href="/" className={p.backProd}>
               返回现线上首页 ↗
             </IntentLink>
           </div>
@@ -336,7 +337,7 @@ export default function CalibratedNav({
       {/* Quick Jump Modal */}
       {quickOpen && (
         <div
-          className={s.modalBackdrop}
+          className={p.modalBackdrop}
           role="dialog"
           aria-modal="true"
           aria-label="SNN 快速跳转"
@@ -344,15 +345,15 @@ export default function CalibratedNav({
             if (event.target === event.currentTarget) setQuickOpen(false);
           }}
         >
-          <div className={s.modalPanel}>
-            <div className={s.modalSearchRow}>
+          <div className={p.modalPanel}>
+            <div className={p.modalSearchRow}>
               <span className={s.mono} style={{ fontSize: 12, color: 'var(--sheet-muted)' }}>
                 &gt;_
               </span>
               <input
                 ref={searchInputRef}
                 type="text"
-                className={s.modalInput}
+                className={p.modalInput}
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
@@ -382,7 +383,7 @@ export default function CalibratedNav({
               </button>
             </div>
 
-            <div className={s.modalList}>
+            <div className={p.modalList}>
               {filteredItems.length === 0 ? (
                 <p style={{ padding: '16px 12px', margin: 0, fontSize: 13, color: 'var(--sheet-muted)' }}>
                   没有匹配的目的地。
@@ -392,7 +393,7 @@ export default function CalibratedNav({
                   <button
                     key={item.title}
                     type="button"
-                    className={s.modalItem}
+                    className={p.modalItem}
                     data-active={index === activeIdx ? 'true' : 'false'}
                     onMouseEnter={() => setActiveIdx(index)}
                     onClick={() => runItem(item)}
@@ -403,7 +404,7 @@ export default function CalibratedNav({
                       </small>
                       {item.title}
                     </span>
-                    <span className={s.modalMeta}>{item.meta}</span>
+                    <span className={p.modalMeta}>{item.meta}</span>
                   </button>
                 ))
               )}

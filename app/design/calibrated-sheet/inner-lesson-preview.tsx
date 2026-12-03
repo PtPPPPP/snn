@@ -10,6 +10,7 @@ import {
   type CourseModel,
 } from '../../../lib/learning/geometry-course';
 import { valueColor } from '../../../lib/design/value-color';
+import p from './prototype-only.module.css';
 import s from './calibrated-sheet.module.css';
 
 const CHAPTERS = [
@@ -72,18 +73,18 @@ export default function InnerLessonPreview({ onBackHome }: { onBackHome: () => v
   const ly2 = cy + -w1 * reach;
 
   return (
-    <div className={s.innerShell}>
+    <div className={p.innerShell}>
       {/* Left 208px vertical ruler */}
-      <aside className={s.innerToc} aria-label="课程章节目录">
+      <aside className={p.innerToc} aria-label="课程章节目录">
         <span className={s.mono} style={{ fontSize: 11, color: 'var(--sheet-muted)' }}>
           15 节交互笔记 · 节选示例
         </span>
         {CHAPTERS.map((ch) => (
           <div key={ch.num}>
-            {ch.group && <p className={s.tocGroup}>{ch.group}</p>}
+            {ch.group && <p className={p.tocGroup}>{ch.group}</p>}
             <IntentLink
               href={ch.active ? '/learn/neural-networks#center-limit' : '/learn/neural-networks'}
-              className={s.tocItem}
+              className={p.tocItem}
               data-active={ch.active ? 'true' : 'false'}
             >
               <span className={s.mono}>{ch.num}</span>
@@ -94,16 +95,16 @@ export default function InnerLessonPreview({ onBackHome }: { onBackHome: () => v
       </aside>
 
       {/* Center quiet reading column (66ch) */}
-      <main className={s.innerArticle}>
+      <main className={p.innerArticle}>
         <article>
-        <p className={s.articleEyebrow}>06 / 只绕中心转，不够了 · CAL-NOTEBOOK</p>
-        <h1 className={s.articleTitle}>为什么一条必过原点的线，有时分不开两组点？</h1>
-        <p className={s.articleProse}>
+        <p className={p.articleEyebrow}>06 / 只绕中心转，不够了 · CAL-NOTEBOOK</p>
+        <h1 className={p.articleTitle}>为什么一条必过原点的线，有时分不开两组点？</h1>
+        <p className={p.articleProse}>
           换一组点，仍用刚才的机器。红点与绿点都在中心右侧，近处是红，远处是绿。先保持规则不变，只调整两个连接系数 <code>w₁</code> 与 <code>w₂</code>：这次还能只靠旋转分开吗？
         </p>
 
         {/* Hairline-bounded frameless inline experiment */}
-        <section className={s.inlineLab} aria-label="第 06 节实时实验">
+        <section className={p.inlineLab} aria-label="第 06 节实时实验">
           <div className={s.paneHeader}>
             <span className={s.mono} style={{ fontSize: 12, color: 'var(--sheet-muted)' }}>
               LAB 06 / SHIFTED SAMPLES（共 6 个样本 · 无偏置 b = 0）
@@ -113,8 +114,8 @@ export default function InnerLessonPreview({ onBackHome }: { onBackHome: () => v
             </span>
           </div>
 
-          <div className={s.inlineLabGrid}>
-            <svg className={s.inlineSvg} viewBox="0 0 280 280" role="img" aria-label={`同侧样本分类测试，当前分对 ${correctCount} 个，共 6 个`}>
+          <div className={p.inlineLabGrid}>
+            <svg className={p.inlineSvg} viewBox="0 0 280 280" role="img" aria-label={`同侧样本分类测试，当前分对 ${correctCount} 个，共 6 个`}>
               <line x1="16" y1={cy} x2="264" y2={cy} stroke="var(--sheet-rule)" />
               <line x1={cx} y1="16" x2={cx} y2="264" stroke="var(--sheet-rule)" />
               <text x={cx + 6} y={cy + 14} fill="var(--sheet-muted)" fontSize="10" fontFamily="var(--snn-font-mono)">
@@ -182,7 +183,7 @@ export default function InnerLessonPreview({ onBackHome }: { onBackHome: () => v
           </div>
         </section>
 
-        <p className={s.observationNote}>
+        <p className={p.observationNote}>
           观察结论：这组点中，同一条射线上的一近一远分别属于两类。无论把穿过原点的线转到哪个角度，最好也只能分对 5/6。接下来第 07 节只增加一种能力：把边界平移开（引入偏置 b）。
         </p>
 
@@ -198,7 +199,7 @@ export default function InnerLessonPreview({ onBackHome }: { onBackHome: () => v
       </main>
 
       {/* Right column: Default-collapsed AI Drawer */}
-      <aside className={s.drawerSlot} aria-label="随页 AI 问答">
+      <aside className={p.drawerSlot} aria-label="随页 AI 问答">
         <button
           type="button"
           className={s.tactileBtn}
@@ -209,7 +210,7 @@ export default function InnerLessonPreview({ onBackHome }: { onBackHome: () => v
         </button>
 
         {drawerOpen && (
-          <div className={s.aiDrawer}>
+          <div className={p.aiDrawer}>
             <div className={s.paneHeader}>
               <strong style={{ fontSize: 14 }}>随页助教 · 已读本节快照</strong>
               <span className={s.mono} style={{ fontSize: 11, color: 'var(--sheet-muted)' }}>

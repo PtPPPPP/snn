@@ -77,10 +77,10 @@ test("pre-built homepage inlines critical styles and keeps pre-hydration nav gua
     assert.doesNotMatch(indexPage, new RegExp(`:HL\\["${href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
     assert.doesNotMatch(indexPage, new RegExp(`"data-rsc-css-href":"${href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
   }
-  assert.match(indexPage, /data-snn-network-figure="true"/);
-  assert.match(indexPage, /data-snn-network-svg="wide"/);
-  assert.match(indexPage, /data-snn-network-svg="compact"/);
-  assert.match(indexPage, /snn-home-glyph-wide/);
+  assert.match(indexPage, /data-snn-hero-field="true"/);
+  assert.match(indexPage, /data-snn-mini-network="true"/);
+  assert.match(indexPage, /从一条线，/);
+  assert.match(indexPage, /看见智能。/);
   assert.match(indexPage, /details\[open\].*hashchange/s);
   assert.doesNotMatch(indexPage, /id="snn-font-fallback"/);
   assert.doesNotMatch(indexPage, /snn-grid-fallback-.*\.css" as="style"/);

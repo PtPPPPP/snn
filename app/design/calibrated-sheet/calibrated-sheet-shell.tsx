@@ -22,7 +22,7 @@ export default function CalibratedSheetShell() {
       {view === 'home' ? (
         <>
           <HeroPoster />
-          <LiveWorksSections />
+          <LiveWorksSections footerSubtitle="SMART NEURAL NETWORK / 坐标实验台原型" />
         </>
       ) : (
         <InnerLessonPreview onBackHome={() => setView('home')} />

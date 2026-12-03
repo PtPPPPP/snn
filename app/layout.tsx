@@ -54,7 +54,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
         <script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem('snn-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}` }} />

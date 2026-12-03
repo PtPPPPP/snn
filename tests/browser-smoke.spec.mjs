@@ -103,27 +103,25 @@ test("homepage reuses inlined CSS with zero duplicate requests and loads styles 
   await expect(page.locator("main h1")).toBeVisible();
 });
 
-test("homepage neural network diagram renders static first frame with JavaScript disabled", async ({ browser }) => {
+test("homepage interactive decision line renders static first frame with JavaScript disabled", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   await page.goto("/", { waitUntil: "load" });
-  const figure = page.locator('[data-snn-network-figure="true"]');
-  const wideSvg = page.locator('svg[data-snn-network-svg="wide"]');
-  const compactSvg = page.locator('svg[data-snn-network-svg="compact"]');
-  await expect(figure).toBeVisible();
-  await expect(wideSvg).toBeVisible();
-  await expect(compactSvg).toBeHidden();
-  const box = await wideSvg.boundingBox();
+  const field = page.locator('svg[data-snn-hero-field="true"]');
+  const miniNet = page.locator('svg[data-snn-mini-network="true"]');
+  await expect(field).toBeVisible();
+  await expect(miniNet).toBeVisible();
+  const box = await field.boundingBox();
   expect(box).not.toBeNull();
   expect(box.width).toBeGreaterThan(300);
   expect(box.height).toBeGreaterThan(200);
-  await expect(wideSvg).toContainText("x₁");
-  await expect(wideSvg).toContainText("s");
-  await expect(wideSvg).toContainText("[ReLU]");
+  await expect(miniNet).toContainText("x₁");
+  await expect(miniNet).toContainText("s");
+  await expect(page.locator("main, h1")).toContainText(["从一条线，"]);
   await context.close();
 });
 
-test("homepage neural network diagram hydrates without layout shift, supports selection, themes and mobile", async ({ page, context }) => {
+test("homepage decision line hydrates without layout shift, solves classification, supports themes and mobile", async ({ page, context }) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
@@ -134,7 +132,7 @@ test("homepage neural network diagram hydrates without layout shift, supports se
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
         if (!entry.hadRecentInput) {
-          const figure = document.querySelector('[data-snn-network-figure="true"]');
+          const figure = document.querySelector('svg[data-snn-hero-field="true"]');
           const hitsFigure = (entry.sources || []).some(
             (src) => src.node && figure && (src.node === figure || figure.contains(src.node)),
           );
@@ -145,11 +143,11 @@ test("homepage neural network diagram hydrates without layout shift, supports se
   });
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  const figure = page.locator('[data-snn-network-figure="true"]');
-  await expect(figure).toBeVisible();
-  const preHydrationBox = await figure.boundingBox();
+  const field = page.locator('svg[data-snn-hero-field="true"]');
+  await expect(field).toBeVisible();
+  const preHydrationBox = await field.boundingBox();
   await page.waitForFunction(() => typeof window.__VINEXT_HYDRATED_AT === "number");
-  const postHydrationBox = await figure.boundingBox();
+  const postHydrationBox = await field.boundingBox();
 
   expect(Math.abs(postHydrationBox.x - preHydrationBox.x)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(postHydrationBox.y - preHydrationBox.y)).toBeLessThanOrEqual(0.5);
@@ -162,17 +160,16 @@ test("homepage neural network diagram hydrates without layout shift, supports se
   expect(shiftSummary.figureShifted).toBe(false);
   expect(shiftSummary.total).toBeLessThan(0.001);
 
-  // Interactive click takeover on node and route
-  await page.locator('svg[data-snn-network-svg="wide"] [data-node-name="x₁"]').click();
-  await expect(page.locator('[class*="figureCaption"]')).toContainText("正在观察：第一路连接");
-  await page.locator('svg[data-snn-network-svg="wide"] [data-route-key^="w₁"]').click();
-  await expect(page.locator('[class*="figureCaption"]')).toContainText("正在观察：ReLU 的第一路连接");
+  // Interactive angle stepping from -60° (5/8 wrong) to +45° (0/8 wrong)
+  await expect(page.getByText(/误判\s*5\s*\/\s*8/)).toBeVisible();
+  const stepPlus = page.getByRole("button", { name: "+15°" });
+  for (let i = 0; i < 7; i++) await stepPlus.click();
+  await expect(page.getByText(/误判\s*0\s*\/\s*8/)).toBeVisible();
+  await expect(page.getByText("8/8 全部分开")).toBeVisible();
 
   // Light -> dark theme toggle and reload persistence
   await page.getByRole("button", { name: "切换为黑夜模式" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  const darkGlyphBg = await figure.evaluate((el) => getComputedStyle(el).getPropertyValue("--glyph-bg").trim());
-  expect(darkGlyphBg).toBe("#1d1d1c");
   await page.screenshot({ path: ".preview/frontend-smoke/homepage-dark-1280.png" });
 
   await page.reload({ waitUntil: "load" });
@@ -186,10 +183,9 @@ test("homepage neural network diagram hydrates without layout shift, supports se
   mobilePage.on("pageerror", (error) => errors.push(error.message));
   mobilePage.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   await mobilePage.goto("/", { waitUntil: "load" });
-  await expect(mobilePage.locator('svg[data-snn-network-svg="compact"]')).toBeVisible();
-  await expect(mobilePage.locator('svg[data-snn-network-svg="wide"]')).toBeHidden();
-  await mobilePage.locator('svg[data-snn-network-svg="compact"] [data-node-name="x₁"]').click();
-  await expect(mobilePage.locator('[class*="figureCaption"]')).toContainText("正在观察：第一路连接");
+  await expect(mobilePage.locator('svg[data-snn-hero-field="true"]')).toBeVisible();
+  await mobilePage.getByRole("button", { name: "+15°" }).click();
+  await expect(mobilePage.getByText(/θ\s*=\s*-45°/)).toBeVisible();
   await assertNoOverflow(mobilePage);
   await mobilePage.screenshot({ path: ".preview/frontend-smoke/homepage-network-390.png" });
   await mobilePage.setViewportSize({ width: 320, height: 700 });
