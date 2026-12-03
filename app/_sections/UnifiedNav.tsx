@@ -52,6 +52,7 @@ export function Nav(){
   window.addEventListener('pageshow',restored);
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);window.removeEventListener('pageshow',restored);};
  },[]);
+ if(path.startsWith('/design/calibrated-sheet'))return null;
  return <header ref={shell} className={s.shell} data-site-shell data-lab={lab}>
   <div className={s.bar}>
    <IntentLink className={s.brand} href="/" aria-label="SNN 首页"><img src={BRAND_LOGO.src} alt="" width="32" height="32"/><span><b>SNN</b><small>SMART NEURAL NETWORK</small></span></IntentLink>

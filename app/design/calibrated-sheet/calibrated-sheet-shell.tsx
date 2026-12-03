@@ -1,0 +1,32 @@
+"use client";
+
+import { useState } from 'react';
+import CalibratedNav, { type PrototypeView, type VisitorMode } from './calibrated-nav';
+import HeroPoster from './hero-poster';
+import LiveWorksSections from './live-works-sections';
+import InnerLessonPreview from './inner-lesson-preview';
+import s from './calibrated-sheet.module.css';
+
+export default function CalibratedSheetShell() {
+  const [view, setView] = useState<PrototypeView>('home');
+  const [visitorMode, setVisitorMode] = useState<VisitorMode>('new');
+
+  return (
+    <div className={s.page} id="top">
+      <CalibratedNav
+        view={view}
+        onViewChange={setView}
+        visitorMode={visitorMode}
+        onVisitorModeChange={setVisitorMode}
+      />
+      {view === 'home' ? (
+        <>
+          <HeroPoster />
+          <LiveWorksSections />
+        </>
+      ) : (
+        <InnerLessonPreview onBackHome={() => setView('home')} />
+      )}
+    </div>
+  );
+}
