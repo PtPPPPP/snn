@@ -21,6 +21,8 @@ export const interviewIdentities=sqliteTable("interview_identities",{
  formVersion:text("form_version").notNull(),
  userId:text("user_id").notNull(),
  deviceHash:text("device_hash"),
+ recoveryCodeHash:text("recovery_code_hash"),
+ recoveryExpiresAt:text("recovery_expires_at"),
  applicantName:text("applicant_name").notNull(),
  studentId:text("student_id").notNull(),
  department:text("department").notNull().default(""),

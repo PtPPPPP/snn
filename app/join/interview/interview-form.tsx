@@ -11,11 +11,13 @@ import s from './interview.module.css';
 
 async function api<T>(path:string,init?:RequestInit):Promise<T>{
  const response=await fetch(path,{cache:'no-store',credentials:'same-origin',...init}),data=await response.json();
- if(!response.ok)throw new Error(data.error||'暂时无法连接笔试服务。');
+ if(!response.ok)throw Object.assign(new Error(data.error||'暂时无法连接笔试服务。'),{code:data.code});
  return data;
 }
 export default function InterviewForm(){
  const [profile,setProfile]=useState<InterviewProfile>({name:'',studentId:'',department:'',year:''});
+ const [recoveryCode,setRecoveryCode]=useState('');
+ const [showRecoveryInput,setShowRecoveryInput]=useState(false);
  const [session,setSession]=useState<InterviewSession|null>(null),[loading,setLoading]=useState(true),[blocked,setBlocked]=useState(false),[confirmed,setConfirmed]=useState(false);
  const [track,setTrack]=useState(''),[scenario,setScenario]=useState(''),[answers,setAnswers]=useState<Record<string,InterviewAnswer>>({}),[busy,setBusy]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<InterviewReceipt|null>(null);
  const [timing,setTiming]=useState<{startedAt:string;serverTime:string}|null>(null),[timingError,setTimingError]=useState(''),[timingAttempt,setTimingAttempt]=useState(0);
@@ -57,6 +59,19 @@ export default function InterviewForm(){
   return ()=>controller.abort();
  },[identityId,receiptId,timingAttempt]);
  useEffect(()=>{
+  const params=new URLSearchParams(window.location.search);
+  const code=params.get('recovery');
+  if(code){
+   // eslint-disable-next-line react-hooks/set-state-in-effect -- consume one-time recovery query parameter on mount
+   setRecoveryCode(code);
+   setShowRecoveryInput(true);
+   params.delete('recovery');
+   const nextQuery=params.toString();
+   const cleanUrl=window.location.pathname+(nextQuery?'?'+nextQuery:'')+window.location.hash;
+   window.history.replaceState(null,'',cleanUrl);
+  }
+ },[]);
+ useEffect(()=>{
   const controller=new AbortController();
   void api<InterviewSession>('/api/interview/session',{signal:controller.signal}).then(data=>{
    if(controller.signal.aborted)return;
@@ -69,10 +84,15 @@ export default function InterviewForm(){
   event.preventDefault();if(busy||!confirmed)return;
   setBusy(true);setError('');
   try{
-   const data=await api<InterviewSession>('/api/interview/identity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(profile)});
-   setSession(data);setReceipt(data.receipt);
+   const payload={...profile,...(recoveryCode.trim()?{recoveryCode:recoveryCode.trim()}:{})};
+   const data=await api<InterviewSession>('/api/interview/identity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+   setSession(data);setReceipt(data.receipt);setRecoveryCode('');setShowRecoveryInput(false);
    if(data.identity)setProfile({name:data.identity.name,studentId:data.identity.studentId,department:data.identity.department,year:data.identity.year});
-  }catch(error){setError(error instanceof Error?error.message:'无法绑定身份，请重试。');}
+  }catch(error){
+   const code=(error as {code?:string}|null)?.code;
+   if(code==='RECOVERY_CODE_REQUIRED'||code==='RECOVERY_CODE_INVALID'||code==='RECOVERY_CODE_EXPIRED')setShowRecoveryInput(true);
+   setError(error instanceof Error?error.message:'无法绑定身份，请重试。');
+  }
   finally{setBusy(false);}
  }
  async function submit(event:FormEvent<HTMLFormElement>){
@@ -119,7 +139,8 @@ export default function InterviewForm(){
  <label>学号<input required minLength={2} maxLength={32} autoComplete="off" value={profile.studentId} onChange={e=>setProfile({...profile,studentId:e.target.value})}/></label>
  <label>学院 / 专业（选填）<input maxLength={80} value={profile.department} onChange={e=>setProfile({...profile,department:e.target.value})}/></label>
  <label>年级（选填）<select value={profile.year} onChange={e=>setProfile({...profile,year:e.target.value})}><option value="">请选择年级</option>{['大一','大二','大三','大四'].map(year=><option key={year} value={year}>{year}</option>)}</select></label>
- </div><label className={s.confirmIdentity}><input type="checkbox" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>以上是我本人的信息，我将在当前浏览器完成本轮笔试。</span></label></fieldset>{error&&<p className={s.error} role="alert">{error}</p>}<button type="submit" disabled={busy||!confirmed}>[ {busy?'正在登记身份…':'确认信息，开始作答'} ]</button><p className={s.muted}>每个学号限提交一份答卷。需要更正信息或更换浏览器时，请联系招新负责人。</p></form>;
+ {showRecoveryInput&&<label>换设备一次性恢复码<input maxLength={32} autoComplete="off" value={recoveryCode} onChange={e=>setRecoveryCode(e.target.value)} placeholder="XXXX-XXXX-XXXX"/></label>}
+ </div><p><button type="button" onClick={()=>setShowRecoveryInput(v=>!v)}>[ {showRecoveryInput?'收起恢复码输入':'已更换设备？填写负责人发放的恢复码'} ]</button></p><label className={s.confirmIdentity}><input type="checkbox" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>以上是我本人的信息，我将在当前浏览器完成本轮笔试。</span></label></fieldset>{error&&<p className={s.error} role="alert">{error}</p>}<button type="submit" disabled={busy||!confirmed}>[ {busy?'正在登记身份…':'确认信息，开始作答'} ]</button><p className={s.muted}>每个学号限提交一份答卷。需要更正信息或更换浏览器时，请联系招新负责人。</p></form>;
  if(!timing)return <section className={s.accessGate}><h2>{timingError?'暂时无法开始计时':'正在开始笔试…'}</h2>{timingError?<><p className={s.error} role="alert">{timingError}</p><button type="button" onClick={()=>{setTimingError('');setTimingAttempt(value=>value+1);}}>[ 重试计时 ]</button><button type="button" onClick={()=>void loadSession()}>[ 刷新笔试状态 ]</button></>:<p>开始时间将由服务器记录。</p>}</section>;
  const navItems=Array.from({length:PAPER_QUESTION_COUNT},(_,idx)=>{
   const number=idx+1;

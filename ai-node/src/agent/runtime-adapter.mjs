@@ -31,6 +31,10 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
     return this.#client.createSession(options);
   }
 
+  hasSession(sessionId) {
+    return typeof this.#client.hasSession === "function" ? this.#client.hasSession(sessionId) : false;
+  }
+
   resumeSession(options) {
     this.#assertActive();
     return this.#client.resumeSession(options);
@@ -38,9 +42,9 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
 
   /**
    * Start one message and return its identity plus an async SNN event stream.
-   * @param {{ sessionId: string, content: string | unknown[] }} input
+   * @param {{ sessionId: string, content: string | unknown[], toolPolicy?: Record<string, unknown> }} input
    */
-  sendMessage({ sessionId, content }) {
+  sendMessage({ sessionId, content, toolPolicy }) {
     this.#assertActive();
     if (typeof sessionId !== "string" || sessionId.length === 0) throw new TypeError("sessionId must be a non-empty string");
     if (typeof content !== "string" && !Array.isArray(content)) {
@@ -64,6 +68,7 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
     void Promise.resolve().then(() => this.#client.sendMessage({
       sessionId,
       contentBlocks,
+      toolPolicy,
       onNotification: (notification) => {
         for (const toolEvent of this.#toolBridge.observeDshNotification(notification, { runId, sessionId })) {
           stream.push(toolEvent);

@@ -627,3 +627,155 @@ test("public catalog endpoint returns SNN Harness presets, skills, and tools and
     assert.ok(createCall[1].toolPolicy.rules.some((r) => r.toolName === "snn.sim.rocket" && r.decision === "allow"));
   });
 });
+
+test("public agent restores persisted session and workspace across restart for both direct-run and list-then-run", async (t) => {
+  const workspaceBase = await mkdtemp(join(tmpdir(), "snn-pub-restart-unit-ws-"));
+  const ownershipRoot = await mkdtemp(join(tmpdir(), "snn-pub-restart-unit-own-"));
+  const metadataRoot = await mkdtemp(join(tmpdir(), "snn-pub-restart-unit-meta-"));
+  const runtimeCwd = await mkdtemp(join(tmpdir(), "snn-pub-restart-unit-rt-"));
+  t.after(async () => {
+    await rm(workspaceBase, { recursive: true, force: true });
+    await rm(ownershipRoot, { recursive: true, force: true });
+    await rm(metadataRoot, { recursive: true, force: true });
+    await rm(runtimeCwd, { recursive: true, force: true });
+  });
+
+  const persistedSessions = new Set();
+  async function bootServer(label) {
+    const workspaceManager = new WorkspaceManager();
+    const metadataStore = new SessionMetadataStore(metadataRoot);
+    const ownershipStore = new PublicAgentOwnershipStore(ownershipRoot);
+    const ingestion = new FileIngestionService({ workspaceManager });
+    const attachmentResolver = new AttachmentContextResolver({ fileInventory: ingestion });
+    const runtimeCalls = [];
+    const openSessions = new Set();
+    const fakeRuntime = {
+      async createSession({ sessionId, toolPolicy }) {
+        persistedSessions.add(sessionId);
+        openSessions.add(sessionId);
+        runtimeCalls.push(["create", sessionId, toolPolicy]);
+      },
+      async resumeSession({ sessionId, toolPolicy }) {
+        if (!persistedSessions.has(sessionId)) {
+          throw Object.assign(new Error(`session "${sessionId}" not found`), { code: "AGENT_SESSION_NOT_FOUND" });
+        }
+        openSessions.add(sessionId);
+        runtimeCalls.push(["resume", sessionId, toolPolicy]);
+      },
+      sendMessage({ sessionId, content, toolPolicy }) {
+        if (!openSessions.has(sessionId)) {
+          throw Object.assign(new Error(`session "${sessionId}" not open`), { code: "AGENT_SESSION_NOT_FOUND" });
+        }
+        runtimeCalls.push(["run", sessionId, toolPolicy]);
+        const runId = `snn-run-00000000-0000-4000-8000-${label === "1" ? "000000000001" : "000000000002"}`;
+        return {
+          runId,
+          events: (async function* () {
+            yield event("run.started", runId, sessionId);
+            yield { type: "message.delta", runId, sessionId, timestamp: "2026-08-24T00:00:00.000Z", payload: { text: `ok-${label}:${Array.isArray(content) ? content.map((c) => c.text).join("|") : content}` } };
+            yield event("run.completed", runId, sessionId);
+          })(),
+        };
+      },
+      async abort() {},
+      async dispose() {},
+    };
+    const defaultWs = await workspaceManager.register(runtimeCwd, { id: "snn-workspace-default" });
+    const manager = new AgentRuntimeManager({ createRuntime: async () => fakeRuntime });
+    const runtimeRegistry = new WorkspaceRuntimeRegistry({
+      createManager: async (ws) => (ws.id === defaultWs.id ? manager : new AgentRuntimeManager({ createRuntime: async () => fakeRuntime })),
+    });
+    const controller = new AgentSessionController({
+      manager,
+      toolMetadata: BUILT_IN_TOOL_METADATA,
+      capabilityResolver: createDefaultCapabilityResolver(),
+      workspace: defaultWs,
+      workspaceManager,
+      metadataStore,
+      runtimeRegistry,
+      attachmentContextResolver: attachmentResolver,
+    });
+    const publicConfig = {
+      enabled: true,
+      workspaceBase,
+      ownershipRoot,
+      cookieName: "snn_agent_owner",
+      cookieSecure: false,
+      sessionTtlMs: 60 * 60 * 1000,
+      limits: { maxSessionsGlobal: 100, maxSessionsPerOwner: 10, maxActiveRunsGlobal: 20, maxActiveRunsPerOwner: 3, maxActiveWorkspaces: 100 },
+    };
+    const config = {
+      host: "127.0.0.1", port: 0, allowedOrigins: ["https://snnai.cn"],
+      upstreamBaseUrl: "http://127.0.0.1:8000/v1", upstreamApiKey: "", model: "test-model",
+      statusTimeoutMs: 40, chatConnectTimeoutMs: 40, streamIdleTimeoutMs: 40, maxOutputTokens: 128, maxBodyBytes: 65536, systemPrompt: "test",
+      agent: { enabled: true, host: "127.0.0.1", port: 0, maxBodyBytes: 16384, messageMaxLength: 16384 },
+      publicAgent: publicConfig, webSearch: null,
+    };
+    const bff = createPublicAgentBff({ config, publicConfig, controller, workspaceManager, metadataStore, runtimeRegistry, ingestionService: ingestion, ownershipStore, workspaceBase });
+    const server = createAiNodeServer(config, { publicBff: bff, logger: { info() {}, error() {} }, fetchImpl: async () => new Response(JSON.stringify({ data: [{ id: "test-model" }] })) });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    return {
+      baseUrl: `http://127.0.0.1:${server.address().port}`,
+      runtimeCalls,
+      async close() {
+        await new Promise((r, rej) => server.close((e) => (e ? rej(e) : r())));
+        await runtimeRegistry.disposeAll().catch(() => {});
+        await manager.dispose().catch(() => {});
+      },
+    };
+  }
+
+  const origin = "https://snnai.cn";
+  const s1 = await bootServer("1");
+  const createdA = await fetch(`${s1.baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  const sidA = (await createdA.json()).sessionId;
+  const cookie = createdA.headers.get("set-cookie").split(";")[0];
+  const upA = await fetch(`${s1.baseUrl}/api/agent/sessions/${sidA}/files`, { method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "keep.txt" }, body: "KEEP_DATA" });
+  const fidA = (await upA.json()).file.fileId;
+
+  const createdB = await fetch(`${s1.baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: "{}" });
+  const sidB = (await createdB.json()).sessionId;
+  await s1.close();
+
+  // Restart into fresh server instance
+  const s2 = await bootServer("2");
+  t.after(() => s2.close());
+
+  // Path 1: direct run after restart (without calling /files first)
+  const runDirect = await fetch(`${s2.baseUrl}/api/agent/sessions/${sidA}/runs`, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ message: "direct after restart", attachments: [fidA] }),
+  });
+  assert.equal(runDirect.status, 200);
+  const bodyDirect = await runDirect.text();
+  assert.ok(eventNames(bodyDirect).includes("run.completed"));
+  assert.match(bodyDirect, /ok-2:/);
+  assert.match(bodyDirect, /keep\.txt/);
+
+  // Path 2: list files then run
+  const listB = await fetch(`${s2.baseUrl}/api/agent/sessions/${sidB}/files`, { headers: { origin, cookie } });
+  assert.equal(listB.status, 200);
+  const runListed = await fetch(`${s2.baseUrl}/api/agent/sessions/${sidB}/runs`, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ message: "list then run" }),
+  });
+  assert.equal(runListed.status, 200);
+  const bodyListed = await runListed.text();
+  assert.ok(eventNames(bodyListed).includes("run.completed"));
+  assert.match(bodyListed, /ok-2:/);
+
+  // Path 3: unrecoverable runtime session returns explicit 404 JSON before SSE
+  persistedSessions.delete(sidB);
+  const s3 = await bootServer("3");
+  t.after(() => s3.close());
+  const missingRun = await fetch(`${s3.baseUrl}/api/agent/sessions/${sidB}/runs`, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ message: "cannot recover" }),
+  });
+  assert.equal(missingRun.status, 404);
+  const errJson = await missingRun.json();
+  assert.equal(errJson.error.code, "AGENT_SESSION_NOT_FOUND");
+});

@@ -311,3 +311,168 @@ test("gateway propagates browser cancellation to the origin request", async () =
   assert.equal(originSignal.aborted, true);
   await response.body.cancel();
 });
+
+test("status preserves agent capability fields and releaseId when provided by AI Node", async () => {
+  const readiness = { configured: true, state: "ready", runtimeReady: true, toolsReady: "verified", modelToolCallingVerified: "verified" };
+  const response = await handleRequest(
+    new Request("https://gateway.example.com/api/ai/status", { headers: { origin: "https://www.example.com" } }),
+    environment(),
+    {
+      fetchImpl: async () => new Response(JSON.stringify({
+        online: true,
+        model: "Qwen3-test",
+        status: "ready",
+        releaseId: "bf0b44f",
+        capabilities: { thinking: true, webSearch: true, agent: true, attachments: true, agentReadiness: readiness },
+      })),
+      logger: logger(),
+    },
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    online: true,
+    model: "Qwen3-test",
+    status: "ready",
+    releaseId: "bf0b44f",
+    capabilities: { thinking: true, webSearch: true, agent: true, attachments: true, agentReadiness: readiness },
+  });
+});
+
+test("gateway forwards allowlisted Agent routes with ownership cookies, restricted file ops, streaming, cancel, and rate limits while rejecting arbitrary paths", async () => {
+  const origin = "https://www.example.com";
+  const sessionId = "snn-agent-11111111-1111-4111-8111-111111111111";
+  const fileId = "snn-file-11111111-1111-4111-8111-111111111111";
+  const runId = "snn-run-11111111-1111-4111-8111-111111111111";
+
+  // 1. Arbitrary or internal paths must never be forwarded
+  let touchedOrigin = false;
+  for (const badPath of ["/internal/agent/status", "/api/agent/admin", `/api/agent/sessions/${sessionId}/exec`, `/api/agent/sessions/${sessionId}/files/../secret`]) {
+    const blocked = await handleRequest(
+      new Request(`https://gateway.example.com${badPath}`, { method: "GET", headers: { origin } }),
+      environment(),
+      { fetchImpl: async () => { touchedOrigin = true; return new Response("no"); }, logger: logger() },
+    );
+    assert.equal(blocked.status, 404, `expected 404 for ${badPath}`);
+  }
+  assert.equal(touchedOrigin, false);
+
+  // 2. Session creation preserves Set-Cookie and credentials CORS
+  const created = await handleRequest(
+    new Request("https://gateway.example.com/api/agent/sessions", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: "{}",
+    }),
+    environment(),
+    {
+      fetchImpl: async (url, init) => {
+        assert.equal(url, "https://ai-origin.example.com/api/agent/sessions");
+        assert.equal(init.headers["CF-Access-Client-Id"], "test-client-id");
+        return new Response(JSON.stringify({ sessionId, status: "created" }), {
+          status: 201,
+          headers: { "content-type": "application/json", "set-cookie": "snn_agent_owner=tok123; Path=/api/agent; HttpOnly; SameSite=Strict" },
+        });
+      },
+      logger: logger(),
+    },
+  );
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get("access-control-allow-credentials"), "true");
+  assert.match(created.headers.get("set-cookie") ?? "", /snn_agent_owner=tok123/);
+
+  // 3. Restricted file operations forward Cookie & headers and preserve binary download headers
+  const uploaded = await handleRequest(
+    new Request(`https://gateway.example.com/api/agent/sessions/${sessionId}/files`, {
+      method: "POST",
+      headers: { origin, cookie: "snn_agent_owner=tok123", "content-type": "application/octet-stream", "x-snn-file-name": "notes.md" },
+      body: "hello",
+    }),
+    environment(),
+    {
+      fetchImpl: async (_url, init) => {
+        assert.equal(init.headers.cookie, "snn_agent_owner=tok123");
+        assert.equal(init.headers["x-snn-file-name"], "notes.md");
+        return new Response(JSON.stringify({ file: { fileId } }), { status: 201, headers: { "content-type": "application/json" } });
+      },
+      logger: logger(),
+    },
+  );
+  assert.equal(uploaded.status, 201);
+
+  const edited = await handleRequest(
+    new Request(`https://gateway.example.com/api/agent/sessions/${sessionId}/files/${fileId}/content`, {
+      method: "PUT",
+      headers: { origin, cookie: "snn_agent_owner=tok123", "content-type": "application/json" },
+      body: JSON.stringify({ content: "updated", baseSha256: "a".repeat(64) }),
+    }),
+    environment(),
+    {
+      fetchImpl: async (_url, init) => {
+        assert.equal(init.method, "PUT");
+        return new Response(JSON.stringify({ sha256: "b".repeat(64) }), { status: 200, headers: { "content-type": "application/json" } });
+      },
+      logger: logger(),
+    },
+  );
+  assert.equal(edited.status, 200);
+
+  const downloaded = await handleRequest(
+    new Request(`https://gateway.example.com/api/agent/sessions/${sessionId}/files/${fileId}`, {
+      method: "GET",
+      headers: { origin, cookie: "snn_agent_owner=tok123" },
+    }),
+    environment(),
+    {
+      fetchImpl: async () => new Response("updated", { status: 200, headers: { "content-type": "text/markdown", "content-disposition": 'attachment; filename="notes.md"' } }),
+      logger: logger(),
+    },
+  );
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers.get("content-disposition"), 'attachment; filename="notes.md"');
+  assert.equal(await downloaded.text(), "updated");
+
+  // 4. Streaming Agent run & cancel propagation + upstream 404 JSON passthrough
+  const abortController = new AbortController();
+  let streamOriginSignal;
+  const runStream = await handleRequest(
+    new Request(`https://gateway.example.com/api/agent/sessions/${sessionId}/runs`, {
+      method: "POST",
+      signal: abortController.signal,
+      headers: { origin, cookie: "snn_agent_owner=tok123", "content-type": "application/json" },
+      body: JSON.stringify({ message: "inspect" }),
+    }),
+    environment(),
+    {
+      fetchImpl: async (_url, init) => {
+        streamOriginSignal = init.signal;
+        return sseResponse(['event: run.started\ndata: {"type":"run.started"}\n\n', 'event: run.completed\ndata: {"type":"run.completed"}\n\n']);
+      },
+      logger: logger(),
+    },
+  );
+  assert.equal(runStream.status, 200);
+  assert.match(await runStream.text(), /event: run\.completed/);
+  assert.equal(streamOriginSignal.aborted, false);
+
+  const cancelled = await handleRequest(
+    new Request(`https://gateway.example.com/api/agent/sessions/${sessionId}/runs/${runId}/cancel`, {
+      method: "POST",
+      headers: { origin, cookie: "snn_agent_owner=tok123", "content-type": "application/json" },
+      body: "{}",
+    }),
+    environment(),
+    {
+      fetchImpl: async () => new Response(JSON.stringify({ sessionId, runId, status: "cancellation_requested" }), { status: 202, headers: { "content-type": "application/json" } }),
+      logger: logger(),
+    },
+  );
+  assert.equal(cancelled.status, 202);
+
+  // 5. Rate limiting applies to Agent routes
+  const limited = await handleRequest(
+    new Request(`https://gateway.example.com/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" }),
+    environment({ AI_CHAT_RATE_LIMIT: rateLimiter(false) }),
+    { logger: logger() },
+  );
+  assert.equal(limited.status, 429);
+});

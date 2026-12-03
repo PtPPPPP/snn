@@ -96,6 +96,74 @@ async function fetchUpstream(fetchImpl, url, init, timeoutMs, externalSignal) {
   }
 }
 
+async function fetchUpstreamJson(fetchImpl, url, init, timeoutMs, externalSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let response;
+  let timeoutId;
+  let onExternalAbort;
+
+  const timeoutPromise = new Promise((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      void response?.body?.cancel?.().catch(() => {});
+      reject(new UpstreamError("timeout"));
+    }, timeoutMs);
+  });
+
+  const externalPromise = externalSignal
+    ? new Promise((_resolve, reject) => {
+        if (externalSignal.aborted) {
+          reject(new UpstreamError("aborted"));
+          return;
+        }
+        onExternalAbort = () => {
+          controller.abort();
+          void response?.body?.cancel?.().catch(() => {});
+          reject(new UpstreamError("aborted"));
+        };
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      })
+    : null;
+
+  const signal = externalSignal
+    ? AbortSignal.any([controller.signal, externalSignal])
+    : controller.signal;
+
+  const work = (async () => {
+    try {
+      response = await fetchImpl(url, { ...init, signal });
+    } catch (error) {
+      if (error instanceof UpstreamError) throw error;
+      if (externalSignal?.aborted) throw new UpstreamError("aborted");
+      if (timedOut || error?.name === "AbortError") throw new UpstreamError("timeout");
+      throw new UpstreamError("network");
+    }
+    if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new UpstreamError("http", response.status);
+    }
+    try {
+      const data = await response.json();
+      return { status: response.status, data };
+    } catch (error) {
+      if (externalSignal?.aborted) throw new UpstreamError("aborted");
+      if (timedOut || error?.name === "AbortError") throw new UpstreamError("timeout");
+      throw new UpstreamError("response");
+    }
+  })();
+
+  try {
+    return await Promise.race(externalPromise ? [work, timeoutPromise, externalPromise] : [work, timeoutPromise]);
+  } finally {
+    clearTimeout(timeoutId);
+    if (externalSignal && onExternalAbort) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
 async function readJsonBody(request, maxBytes) {
   const chunks = [];
   let size = 0;
@@ -132,14 +200,13 @@ async function runtimeReady(config, fetchImpl) {
     return false;
   }
 
-  const response = await fetchUpstream(
+  const { data } = await fetchUpstreamJson(
     fetchImpl,
     upstreamUrl(config.upstreamBaseUrl, "models"),
     { method: "GET", headers: upstreamHeaders(config.upstreamApiKey) },
     config.statusTimeoutMs,
   );
-  await response.json();
-  return true;
+  return Array.isArray(data?.data) && data.data.some((item) => item && typeof item.id === "string" && item.id === config.model);
 }
 
 function lastUserQuery(messages) {
@@ -156,15 +223,13 @@ async function fetchSearchResults(config, query, fetchImpl, externalSignal) {
   url.searchParams.set("q", query);
   url.searchParams.set("format", "json");
 
-  const response = await fetchUpstream(
+  const { data } = await fetchUpstreamJson(
     fetchImpl,
     url.toString(),
     { method: "GET" },
     config.webSearch.timeoutMs,
     externalSignal,
   );
-
-  const data = await response.json();
   const raw = Array.isArray(data?.results) ? data.results : [];
 
   return raw
@@ -610,7 +675,7 @@ export function createAiNodeServer(config, { fetchImpl = fetch, logger = console
       if (isChat) {
         try {
           const search = await applySearchContext(config, messages, webSearch, fetchImpl);
-          const upstreamResponse = await fetchUpstream(
+          const upstream = await fetchUpstreamJson(
             fetchImpl,
             upstreamUrl(config.upstreamBaseUrl, "chat/completions"),
             {
@@ -620,8 +685,8 @@ export function createAiNodeServer(config, { fetchImpl = fetch, logger = console
             },
             config.chatConnectTimeoutMs,
           );
-          upstreamStatus = upstreamResponse.status;
-          const upstreamBody = await upstreamResponse.json();
+          upstreamStatus = upstream.status;
+          const upstreamBody = upstream.data;
           const rawReply = upstreamBody?.choices?.[0]?.message?.content;
           const reply = typeof rawReply === "string" ? stripToolCallBlocks(rawReply).trim() : "";
           if (!reply) {

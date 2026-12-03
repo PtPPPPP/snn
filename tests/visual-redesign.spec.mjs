@@ -21,9 +21,11 @@ for (const [width, height] of sizes) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor)).toBe("rgb(247, 248, 250)");
       if (name === "home") {
-        await expect(page.getByRole("heading", { level: 1, name: /一起把想法做出来/ })).toBeVisible();
-        await expect(page.getByRole("region", { name: "从这里开始" }).getByRole("link")).toHaveCount(4);
-        await expect(page.getByRole("region", { name: "我们的共创项目" }).getByRole("link")).toHaveCount(3);
+        await expect(page.locator("main h1")).toBeVisible();
+        await expect(page.getByRole("heading", { level: 1, name: /从一条线，/ })).toBeVisible();
+        await expect(page.locator("#learning-lab")).toBeVisible();
+        await expect(page.getByRole("navigation", { name: "神经网络课程阶梯入口" }).getByRole("link")).toHaveCount(5);
+        await expect(page.locator("#projects article")).toHaveCount(3);
       }
       if (name === "ai") {
         await expect(page.getByRole("heading", { name: "从一个问题开始。" })).toBeVisible();

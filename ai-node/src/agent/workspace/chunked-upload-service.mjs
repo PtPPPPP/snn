@@ -1,7 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isSafeOriginalName } from "./file-ingestion-service.mjs";
+import { normalizeOriginalName } from "./file-ingestion-service.mjs";
 
 // Must stay aligned with PUBLIC_UPLOAD_MAX_BYTES (bff.mjs), the production
 // FileIngestionService maxUploadBytes (src/index.mjs) and the client mirror
@@ -75,7 +75,7 @@ export class ChunkedUploadService {
   }
 
   async create({ sessionId, originalName, contentType = "application/octet-stream", totalSize }) {
-    if (!isSafeOriginalName(originalName)) throw code("AGENT_FILE_INVALID", "Filename is invalid");
+    const safeName = normalizeOriginalName(originalName);
     if (!Number.isSafeInteger(totalSize) || totalSize < 1 || totalSize > this.maxFileBytes) throw code("AGENT_FILE_TOO_LARGE", "File exceeds upload limit");
     const uploadId = `snn-upload-${randomUUID()}`;
     const dir = this.#uploadDir(sessionId, uploadId);
@@ -86,7 +86,7 @@ export class ChunkedUploadService {
     const meta = {
       uploadId,
       sessionId,
-      originalName,
+      originalName: safeName,
       contentType: typeof contentType === "string" && contentType.length > 0 && contentType.length <= 128 ? contentType : "application/octet-stream",
       totalSize,
       chunkSize: this.chunkSize,

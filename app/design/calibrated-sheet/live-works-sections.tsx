@@ -77,10 +77,32 @@ function simulateEnergyPpo(model: Policy, physics: PhysicsMod): RocketSim {
   };
 }
 
-export default function LiveWorksSections({
+export function CalibratedFooter({
   footerSubtitle = 'SMART NEURAL NETWORK / 学生共建',
 }: {
   footerSubtitle?: string;
+}) {
+  return (
+    <div className={s.mainWrap} style={{ paddingBottom: 0 }}>
+      <footer className={s.footer}>
+        <strong style={{ color: 'var(--sheet-ink)', fontWeight: 600 }}>SNN</strong>
+        <span className={s.mono}>{footerSubtitle}</span>
+        <a href="mailto:1074897559@qq.com">联系邮箱</a>
+        <a href="https://github.com/PtPPPPP" target="_blank" rel="noreferrer">
+          GitHub ↗
+        </a>
+        <a href="#top">回到顶部 ↑</a>
+      </footer>
+    </div>
+  );
+}
+
+export default function LiveWorksSections({
+  footerSubtitle = 'SMART NEURAL NETWORK / 学生共建',
+  includeFooter = true,
+}: {
+  footerSubtitle?: string;
+  includeFooter?: boolean;
 }) {
   const [sim, setSim] = useState<RocketSim | null>(null);
   const [rocketError, setRocketError] = useState('');
@@ -133,7 +155,7 @@ export default function LiveWorksSections({
   }, [sim]);
 
   return (
-    <main className={s.mainWrap}>
+    <div className={s.mainWrap} style={includeFooter ? undefined : { paddingBottom: 0 }}>
       {/* 01 / 正在运行的现场 */}
       <section className={s.section} id="learning-lab" aria-labelledby="live-works-title">
         <div className={s.sectionHead}>
@@ -420,15 +442,17 @@ export default function LiveWorksSections({
         </div>
       </section>
 
-      <footer className={s.footer}>
-        <strong style={{ color: 'var(--sheet-ink)', fontWeight: 600 }}>SNN</strong>
-        <span className={s.mono}>{footerSubtitle}</span>
-        <a href="mailto:1074897559@qq.com">联系邮箱</a>
-        <a href="https://github.com/PtPPPPP" target="_blank" rel="noreferrer">
-          GitHub ↗
-        </a>
-        <a href="#top">回到顶部 ↑</a>
-      </footer>
-    </main>
+      {includeFooter && (
+        <footer className={s.footer}>
+          <strong style={{ color: 'var(--sheet-ink)', fontWeight: 600 }}>SNN</strong>
+          <span className={s.mono}>{footerSubtitle}</span>
+          <a href="mailto:1074897559@qq.com">联系邮箱</a>
+          <a href="https://github.com/PtPPPPP" target="_blank" rel="noreferrer">
+            GitHub ↗
+          </a>
+          <a href="#top">回到顶部 ↑</a>
+        </footer>
+      )}
+    </div>
   );
 }

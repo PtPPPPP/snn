@@ -383,21 +383,68 @@ test("public restart retains ownership and resume", options, async (t) => {
   const origin = "https://snnai.cn";
   const env1 = await bootPublicReal("restart1", { workspaceBase, ownershipRoot, metadataRoot, persistence });
   const r1 = await fetch(`${env1.baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
-  const sid = (await r1.json()).sessionId;
+  const sidA = (await r1.json()).sessionId;
   const cookie = r1.headers.get("set-cookie").split(";")[0];
-  const fid = (await (await fetch(`${env1.baseUrl}/api/agent/sessions/${sid}/files`, { method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "a.txt" }, body: "SNN_RESTART_MARKER" })).json()).file.fileId;
-  env1.llm.set([{ match: "first", payloads: toolPayloads("r1", "workspace.open", { file_id: fid }) }, { payloads: textPayloads("first ok") }]);
-  const run1 = await fetch(`${env1.baseUrl}/api/agent/sessions/${sid}/runs`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify({ message: "first", attachments: [fid] }) });
-  assert.equal((await sse(run1)).events.some((e) => e.type === "run.completed"), true);
+  const fidA = (await (await fetch(`${env1.baseUrl}/api/agent/sessions/${sidA}/files`, { method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "a.txt" }, body: "SNN_RESTART_MARKER" })).json()).file.fileId;
+  env1.llm.set([{ match: "first-a", payloads: toolPayloads("r1a", "workspace.open", { file_id: fidA }) }, { payloads: textPayloads("first-a ok") }]);
+  const run1A = await fetch(`${env1.baseUrl}/api/agent/sessions/${sidA}/runs`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify({ message: "first-a", attachments: [fidA] }) });
+  assert.equal((await sse(run1A)).events.some((e) => e.type === "run.completed"), true);
+
+  const r1B = await fetch(`${env1.baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: "{}" });
+  const sidB = (await r1B.json()).sessionId;
+  const fidB = (await (await fetch(`${env1.baseUrl}/api/agent/sessions/${sidB}/files`, { method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "b.txt" }, body: "SNN_RESTART_MARKER_B" })).json()).file.fileId;
+  env1.llm.set([{ match: "first-b", payloads: textPayloads("first-b ok") }]);
+  const run1B = await fetch(`${env1.baseUrl}/api/agent/sessions/${sidB}/runs`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify({ message: "first-b" }) });
+  assert.equal((await sse(run1B)).events.some((e) => e.type === "run.completed"), true);
+
   await env1.close();
-  // restart with same roots, same cookie should still own
+
+  // Restart with same roots, same cookie should recover both paths
   const env2 = await bootPublicReal("restart2", { workspaceBase, ownershipRoot, metadataRoot, persistence });
   t.after(async () => { await env2.close(); await removeTree(workspaceBase); await removeTree(ownershipRoot); await removeTree(metadataRoot); await removeTree(persistence); });
-  env2.llm.set([{ payloads: textPayloads("after restart") }]);
-  const list = await fetch(`${env2.baseUrl}/api/agent/sessions/${sid}/files`, { headers: { origin, cookie } });
-  assert.equal(list.status, 200);
-  const run2 = await fetch(`${env2.baseUrl}/api/agent/sessions/${sid}/runs`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify({ message: "after restart" }) });
-  assert.equal(run2.status, 200);
+
+  // Path 1: directly send message after restart (without calling /files first)
+  env2.llm.set([{ match: "direct-after-restart", payloads: textPayloads("DIRECT_RESUME_OK") }]);
+  const runDirect = await fetch(`${env2.baseUrl}/api/agent/sessions/${sidA}/runs`, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ message: "direct-after-restart", attachments: [fidA] }),
+  });
+  assert.equal(runDirect.status, 200);
+  const directSse = await sse(runDirect);
+  assertTerminal(directSse.events, "run.completed");
+  assert.match(deltaText(directSse.events), /DIRECT_RESUME_OK/);
+
+  // Path 2: list files first, then send message
+  const listB = await fetch(`${env2.baseUrl}/api/agent/sessions/${sidB}/files`, { headers: { origin, cookie } });
+  assert.equal(listB.status, 200);
+  const listJsonB = await listB.json();
+  assert.equal(listJsonB.files.length, 1);
+  assert.equal(listJsonB.files[0].fileId, fidB);
+  env2.llm.set([{ match: "list-then-run", payloads: textPayloads("LISTED_RESUME_OK") }]);
+  const runListed = await fetch(`${env2.baseUrl}/api/agent/sessions/${sidB}/runs`, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ message: "list-then-run" }),
+  });
+  assert.equal(runListed.status, 200);
+  const listedSse = await sse(runListed);
+  assertTerminal(listedSse.events, "run.completed");
+  assert.match(deltaText(listedSse.events), /LISTED_RESUME_OK/);
+
+  // Unrecoverable session (deleted persisted JSONL) returns explicit 404 before SSE
+  await removeTree(persistence);
+  await mkdir(persistence, { recursive: true });
+  const env3 = await bootPublicReal("restart3", { workspaceBase, ownershipRoot, metadataRoot, persistence });
+  t.after(() => env3.close());
+  const failedResume = await fetch(`${env3.baseUrl}/api/agent/sessions/${sidA}/runs`, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ message: "after persistence wipe" }),
+  });
+  assert.equal(failedResume.status, 404);
+  const failedBody = await failedResume.json();
+  assert.equal(failedBody.error.code, "AGENT_SESSION_NOT_FOUND");
 });
 
 test("public delete session cleans all", options, async (t) => {

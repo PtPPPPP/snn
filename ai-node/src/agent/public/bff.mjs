@@ -117,7 +117,7 @@ export function createPublicAgentBff({
   }
 
   function publicErrorStatus(code) {
-    if (["AGENT_SESSION_NOT_FOUND", "AGENT_ATTACHMENT_NOT_FOUND", "AGENT_FILE_NOT_FOUND", "AGENT_UPLOAD_NOT_FOUND"].includes(code)) return 404;
+    if (["AGENT_SESSION_NOT_FOUND", "AGENT_SESSION_METADATA_NOT_FOUND", "AGENT_WORKSPACE_NOT_FOUND", "AGENT_ATTACHMENT_NOT_FOUND", "AGENT_FILE_NOT_FOUND", "AGENT_UPLOAD_NOT_FOUND"].includes(code)) return 404;
     if (["AGENT_FILE_MUTATED", "AGENT_FILE_STALE", "AGENT_FILE_EDIT_CONFLICT", "AGENT_UPLOAD_INCOMPLETE", "AGENT_UPLOAD_ALREADY_FINALIZED", "AGENT_CHUNK_CONFLICT"].includes(code)) return 409;
     if (["AGENT_FILE_INVALID", "AGENT_FILE_REQUIRED", "AGENT_FILE_CONFLICT", "AGENT_ATTACHMENT_UNSUPPORTED", "AGENT_CHUNK_INVALID", "AGENT_SKILL_NOT_FOUND"].includes(code)) return 400;
     if (["AGENT_FILE_TOO_LARGE", "AGENT_WORKSPACE_QUOTA_EXCEEDED", "REQUEST_TOO_LARGE", "AGENT_PREVIEW_TOO_LARGE", "AGENT_CHUNK_TOO_LARGE"].includes(code)) return 413;
@@ -168,7 +168,15 @@ export function createPublicAgentBff({
   }
 
   async function resolveWorkspaceForSession(sessionId) {
-    const binding = await metadataStore.get(sessionId);
+    let binding;
+    try {
+      binding = await metadataStore.get(sessionId);
+    } catch (error) {
+      if (error?.code === "AGENT_SESSION_METADATA_NOT_FOUND") {
+        throw Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" });
+      }
+      throw error;
+    }
     const workspaceId = binding.workspaceId;
     let workspace = workspaceManager.get(workspaceId);
     if (!workspace) {
@@ -177,7 +185,12 @@ export function createPublicAgentBff({
         workspace = await workspaceManager.register(candidateRoot, { id: workspaceId });
       } catch (e) {
         workspace = workspaceManager.get(workspaceId);
-        if (!workspace) throw e;
+        if (!workspace) {
+          if (e?.code === "ENOENT" || e?.code === "ENOTDIR") {
+            throw Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" });
+          }
+          throw e;
+        }
       }
     }
     return { workspace, binding };
@@ -643,6 +656,7 @@ export function createPublicAgentBff({
           } catch (e) { sendError(response, e, originInfo, path); return true; }
 
           try {
+            await resolveWorkspaceForSession(sessionId);
             const run = await controller.startRun(sessionId, {
               message: body.message,
               attachments: body.attachments,

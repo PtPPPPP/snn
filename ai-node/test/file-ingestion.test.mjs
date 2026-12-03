@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,4 +125,188 @@ test("production upload ceiling accepts large files and stays aligned across lay
   await assert.rejects(() => service.ingest({ workspaceId: workspace.id, originalName: "huge.log", body: body(overLimit) }), (error) => error.code === "AGENT_FILE_TOO_LARGE");
 
   assert.ok(PUBLIC_UPLOAD_MAX_BYTES >= 52_428_800, "public BFF upload cap must cover the 50MB production limit");
+});
+
+test("deterministic concurrent uploads, edits, version conflicts, quota enforcement, and failed-delete recovery", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "snn-ingest-conc-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manager = new WorkspaceManager();
+  const workspace = await manager.register(root, { id: "snn-workspace-conc" });
+
+  // 1. Interleave two concurrent valid uploads deterministically inside manifest load
+  let releaseFirst;
+  const firstEntered = new Promise((resolve) => { releaseFirst = resolve; });
+  let pauseFirst;
+  const firstCanProceed = new Promise((resolve) => { pauseFirst = resolve; });
+  let manifestReads = 0;
+  const interleaved = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 1024,
+    maxFiles: 10,
+    maxTotalBytes: 4096,
+    io: {
+      readFile: async (path, encoding) => {
+        if (String(path).endsWith(".snn-workspace-files.json") && manifestReads === 0) {
+          manifestReads += 1;
+          releaseFirst();
+          await firstCanProceed;
+        }
+        return readFile(path, encoding);
+      },
+    },
+  });
+  const uploadA = interleaved.ingest({ workspaceId: workspace.id, originalName: "alpha.txt", body: body("ALPHA_BODY") });
+  await firstEntered;
+  const uploadB = interleaved.ingest({ workspaceId: workspace.id, originalName: "beta.txt", body: body("BETA_BODY") });
+  await new Promise((r) => setTimeout(r, 30));
+  pauseFirst();
+  const [resA, resB] = await Promise.all([uploadA, uploadB]);
+  const listed = await interleaved.list(workspace.id);
+  assert.equal(listed.length, 2);
+  assert.equal((await interleaved.readFile({ workspaceId: workspace.id, fileId: resA.fileId })).bytes.toString("utf8"), "ALPHA_BODY");
+  assert.equal((await interleaved.readFile({ workspaceId: workspace.id, fileId: resB.fileId })).bytes.toString("utf8"), "BETA_BODY");
+
+  // 2. Concurrent text edits to different files both survive; same-file same-version conflicts
+  await interleaved.writeEditableText({ workspaceId: workspace.id, virtualPath: "doc1.md", content: "v1-one", expected: { kind: "createIfAbsent" } });
+  await interleaved.writeEditableText({ workspaceId: workspace.id, virtualPath: "doc2.md", content: "v1-two", expected: { kind: "createIfAbsent" } });
+  const d1 = await interleaved.readEditableText({ workspaceId: workspace.id, virtualPath: "doc1.md" });
+  const d2 = await interleaved.readEditableText({ workspaceId: workspace.id, virtualPath: "doc2.md" });
+  await Promise.all([
+    interleaved.writeEditableText({ workspaceId: workspace.id, virtualPath: "doc1.md", content: "v2-one", expected: { kind: "replaceIfVersion", version: d1.version } }),
+    interleaved.writeEditableText({ workspaceId: workspace.id, virtualPath: "doc2.md", content: "v2-two", expected: { kind: "replaceIfVersion", version: d2.version } }),
+  ]);
+  assert.equal((await interleaved.readEditableText({ workspaceId: workspace.id, virtualPath: "doc1.md" })).content, "v2-one");
+  assert.equal((await interleaved.readEditableText({ workspaceId: workspace.id, virtualPath: "doc2.md" })).content, "v2-two");
+
+  const d1Latest = await interleaved.readEditableText({ workspaceId: workspace.id, virtualPath: "doc1.md" });
+  const sameVerResults = await Promise.allSettled([
+    interleaved.writeEditableText({ workspaceId: workspace.id, virtualPath: "doc1.md", content: "winner", expected: { kind: "replaceIfVersion", version: d1Latest.version } }),
+    interleaved.writeEditableText({ workspaceId: workspace.id, virtualPath: "doc1.md", content: "loser", expected: { kind: "replaceIfVersion", version: d1Latest.version } }),
+  ]);
+  assert.equal(sameVerResults.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(sameVerResults.filter((r) => r.status === "rejected" && r.reason?.code === "AGENT_FILE_STALE").length, 1);
+
+  // 3. Quota enforcement on file count and total bytes (ingest, writeEditableText, replaceFileBytes)
+  const quotaRoot = await mkdtemp(join(tmpdir(), "snn-ingest-quota-"));
+  t.after(() => rm(quotaRoot, { recursive: true, force: true }));
+  const qWs = await manager.register(quotaRoot, { id: "snn-workspace-quota" });
+  const quotaSvc = new FileIngestionService({ workspaceManager: manager, maxUploadBytes: 100, maxFiles: 2, maxTotalBytes: 12 });
+  const q1 = await quotaSvc.ingest({ workspaceId: qWs.id, originalName: "q1.txt", body: body("123456") });
+  await assert.rejects(() => quotaSvc.writeEditableText({ workspaceId: qWs.id, virtualPath: "q2.txt", content: "1234567", expected: { kind: "createIfAbsent" } }), (e) => e.code === "AGENT_WORKSPACE_QUOTA_EXCEEDED");
+  await quotaSvc.writeEditableText({ workspaceId: qWs.id, virtualPath: "q2.txt", content: "12345", expected: { kind: "createIfAbsent" } });
+  await assert.rejects(() => quotaSvc.writeEditableText({ workspaceId: qWs.id, virtualPath: "q3.txt", content: "a", expected: { kind: "createIfAbsent" } }), (e) => e.code === "AGENT_WORKSPACE_QUOTA_EXCEEDED");
+  await assert.rejects(() => quotaSvc.replaceFileBytes({ workspaceId: qWs.id, fileId: q1.fileId, expectedVersion: q1.sha256, bytes: Buffer.from("12345678") }), (e) => e.code === "AGENT_WORKSPACE_QUOTA_EXCEEDED");
+
+  // 4. Delete failure preserves readable old content and remains retryable
+  const failDeleteSave = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 1024,
+    io: {
+      rename: async (from, to) => {
+        if (String(to).endsWith(".snn-workspace-files.json")) throw new Error("disk full on manifest");
+        return rename(from, to);
+      },
+    },
+  });
+  await assert.rejects(() => failDeleteSave.remove({ workspaceId: workspace.id, fileId: resA.fileId }), /disk full/);
+  assert.equal((await interleaved.readFile({ workspaceId: workspace.id, fileId: resA.fileId })).bytes.toString("utf8"), "ALPHA_BODY");
+  await interleaved.remove({ workspaceId: workspace.id, fileId: resA.fileId });
+  await assert.rejects(() => interleaved.readFile({ workspaceId: workspace.id, fileId: resA.fileId }), (e) => e.code === "AGENT_FILE_NOT_FOUND");
+});
+
+test("workspace lock recovers legacy/stale locks without clobbering active writers", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "snn-lock-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manager = new WorkspaceManager();
+  const workspace = await manager.register(root, { id: "snn-workspace-lock" });
+
+  // Legacy empty lock dir left by older version
+  const lockDir = join(root, ".snn-workspace-manifest.lock");
+  await mkdir(lockDir);
+  const past = new Date(Date.now() - 5_000);
+  await utimes(lockDir, past, past);
+
+  const service = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 1024,
+    legacyLockGraceMs: 50,
+    staleLockMs: 500,
+    lockTimeoutMs: 1_000,
+  });
+  const uploaded = await service.ingest({ workspaceId: workspace.id, originalName: "after-legacy.txt", body: body("ok") });
+  assert.equal(uploaded.originalName, "after-legacy.txt");
+
+  // Exception during operation must still release the lock cleanly
+  await assert.rejects(() => service.ingest({ workspaceId: workspace.id, originalName: "after-legacy.txt", body: body("dup") }), (e) => e.code === "AGENT_FILE_CONFLICT");
+  await assert.rejects(() => stat(lockDir), (e) => e.code === "ENOENT");
+
+  // Active writer's live lock must never be deleted by a competing short-timeout caller
+  await mkdir(lockDir);
+  await writeFile(join(lockDir, "owner.json"), JSON.stringify({ token: "live-writer", pid: process.pid, createdAt: Date.now() }));
+  const impatient = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 1024,
+    staleLockMs: 30_000,
+    lockTimeoutMs: 60,
+    lockRetryMs: 10,
+  });
+  await assert.rejects(() => impatient.ingest({ workspaceId: workspace.id, originalName: "blocked.txt", body: body("x") }), (e) => e.code === "AGENT_FILE_BUSY");
+  const ownerStillThere = JSON.parse(await readFile(join(lockDir, "owner.json"), "utf8"));
+  assert.equal(ownerStillThere.token, "live-writer");
+  await rm(lockDir, { recursive: true, force: true });
+});
+
+test("unicode filenames normalize to NFC on upload, survive legacy NFD manifests, and preserve conflicting legacy entries", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "snn-unicode-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manager = new WorkspaceManager();
+  const workspace = await manager.register(root, { id: "snn-workspace-unicode" });
+  const service = new FileIngestionService({ workspaceManager: manager, maxUploadBytes: 4096 });
+
+  const plain = await service.ingest({ workspaceId: workspace.id, originalName: "plain.txt", contentType: "text/plain", body: body("plain") });
+  const nfdName = "re\u0301sume\u0301.txt";
+  const nfcName = nfdName.normalize("NFC");
+  assert.notEqual(nfdName, nfcName);
+
+  const uploaded = await service.ingest({ workspaceId: workspace.id, originalName: nfdName, contentType: "text/plain", body: body("accented-body") });
+  assert.equal(uploaded.originalName, nfcName);
+  assert.equal(uploaded.virtualPath, nfcName);
+
+  const listed = await service.list(workspace.id);
+  assert.equal(listed.length, 2);
+  assert.deepEqual(listed.map((f) => f.originalName), ["plain.txt", nfcName]);
+  assert.equal((await service.readFile({ workspaceId: workspace.id, fileId: uploaded.fileId })).bytes.toString("utf8"), "accented-body");
+  assert.equal((await service.readEditableText({ workspaceId: workspace.id, virtualPath: nfdName })).content, "accented-body");
+  await assert.rejects(() => service.ingest({ workspaceId: workspace.id, originalName: nfcName, body: body("dup") }), (e) => e.code === "AGENT_FILE_CONFLICT");
+  const more = await service.ingest({ workspaceId: workspace.id, originalName: "another.txt", body: body("more") });
+  assert.equal((await service.list(workspace.id)).length, 3);
+  await service.remove({ workspaceId: workspace.id, fileId: more.fileId });
+  await service.remove({ workspaceId: workspace.id, fileId: plain.fileId });
+
+  // Legacy manifest already on disk containing both NFC and NFD versions of the same filename
+  const legacyRoot = await mkdtemp(join(tmpdir(), "snn-unicode-legacy-"));
+  t.after(() => rm(legacyRoot, { recursive: true, force: true }));
+  const legacyWs = await manager.register(legacyRoot, { id: "snn-workspace-unicode-legacy" });
+  const id1 = "snn-file-11111111-1111-4111-8111-111111111111";
+  const id2 = "snn-file-22222222-2222-4222-8222-222222222222";
+  const s1 = ".snn-upload-11111111-1111-4111-8111-111111111111";
+  const s2 = ".snn-upload-22222222-2222-4222-8222-222222222222";
+  const b1 = Buffer.from("nfc-copy", "utf8");
+  const b2 = Buffer.from("nfd-copy", "utf8");
+  await writeFile(join(legacyRoot, s1), b1);
+  await writeFile(join(legacyRoot, s2), b2);
+  await writeFile(join(legacyRoot, ".snn-workspace-files.json"), JSON.stringify({
+    schemaVersion: 2,
+    files: [
+      { fileId: id1, originalName: "cafe\u0301.txt".normalize("NFC"), virtualPath: "cafe\u0301.txt".normalize("NFC"), storedName: s1, size: b1.length, contentType: "text/plain", kind: "text", sha256: createHash("sha256").update(b1).digest("hex"), updatedAt: 1 },
+      { fileId: id2, originalName: "cafe\u0301.txt", virtualPath: "cafe\u0301.txt", storedName: s2, size: b2.length, contentType: "text/plain", kind: "text", sha256: createHash("sha256").update(b2).digest("hex"), updatedAt: 2 },
+    ],
+  }));
+  const legacyList = await service.list(legacyWs.id);
+  assert.equal(legacyList.length, 2);
+  assert.equal(legacyList[0].fileId, id1);
+  assert.equal(legacyList[1].fileId, id2);
+  assert.notEqual(legacyList[0].virtualPath, legacyList[1].virtualPath);
+  assert.equal((await service.readFile({ workspaceId: legacyWs.id, fileId: id1 })).bytes.toString("utf8"), "nfc-copy");
+  assert.equal((await service.readFile({ workspaceId: legacyWs.id, fileId: id2 })).bytes.toString("utf8"), "nfd-copy");
 });

@@ -9,7 +9,22 @@ Browser → https://snnai.cn (Worker + React) → api.snnai.cn → Cloudflare Tu
 ```
 
 - `api.snnai.cn` 通过命名 Tunnel 直接指向 ai-node（127.0.0.1:8787），不经过 Gateway Worker。
-- `cloudflare-ai-gateway/` 目前**不在生产请求路径中**，保留作为未来可选的限流/校验层。
+- `cloudflare-ai-gateway/` 目前**不在生产请求路径中**，保留作为可选的边缘限流、Access 鉴权与校验层。
+
+## Cloudflare AI Gateway 状态与部署决策
+
+- **已支持（已在 Gateway Worker 本地实现并通过单测）**：
+  - `GET /api/ai/status` 保留并透传 `capabilities.agent`、`capabilities.attachments`、`capabilities.agentReadiness` 与 `releaseId`（同时保留普通聊天 `thinking` / `webSearch` 字段）；
+  - `/api/agent/*` 严格白名单路由代理（`catalog`、`sessions`、`runs` SSE 直通与取消传播、`files` 列表/上传/预览/直接编辑/下载/删除、`uploads` 分片上传）；
+  - 归属 Cookie（请求透传 `cookie`、响应保留 `set-cookie`）、Allowlisted CORS + `Access-Control-Allow-Credentials: true`、读/写分层限流；
+  - 拒绝未在白名单内的任意路径（包括 `/internal/agent/*` 与路径穿越），返回 404。
+- **待启用（独立部署决策，当前未切流量）**：
+  - 将 `api.snnai.cn` 流量从直连 Tunnel 切换到 `cloudflare-ai-gateway` Worker 属于独立部署决策，需维护者评估后再行切换与配置路由。
+- **需平台侧确认（若未来启用 Gateway）**：
+  - `cloudflare-ai-gateway/wrangler.jsonc` 中的真实私有 `AI_ORIGIN_URL`（命名 Tunnel 域名，不得与公网域名循环）；
+  - Cloudflare Access Service Token Secrets（`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`）；
+  - 真实的 Cloudflare Rate Limiting `namespace_id`（替换示例值 `878701` / `878702`）；
+  - 确认 Cloudflare Worker 请求体大小配额与前端分片大小（4 MiB 分片 / 50 MiB 总上限）匹配（`MAX_AGENT_UPLOAD_BODY_BYTES`）。
 - AI Node 默认绑定 `127.0.0.1`，通过 Tunnel 暴露 HTTPS，不直接暴露公网。
 - Qwen/模型 API Key 只能保存在 AI Node 环境中。
 

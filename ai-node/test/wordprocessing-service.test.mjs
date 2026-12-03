@@ -302,3 +302,45 @@ test("word inspect rejects macro containers and non-docx files", async (t) => {
     (error) => error.code === "AGENT_WORD_UNSUPPORTED",
   );
 });
+
+test("word saves twice consecutively in the same workspace and alternates edits with spreadsheet", async (t) => {
+  const { SpreadsheetService } = await import("../src/agent/spreadsheets/spreadsheet-service.mjs");
+  const { createWorkbook, addWorksheet } = await import("@office-kit/xlsx/workbook");
+  const { setCell } = await import("@office-kit/xlsx/worksheet");
+  const { workbookToBytes } = await import("@office-kit/xlsx/io");
+
+  const env = await createEnvironment({ blocks: [{ text: "第一版内容" }, { text: "第二段内容" }] });
+  t.after(() => rm(env.root, { recursive: true, force: true }));
+
+  const wb = createWorkbook();
+  const sheet = addWorksheet(wb, "Sheet1");
+  setCell(sheet, 1, 1, "项目");
+  setCell(sheet, 2, 1, "A");
+  setCell(sheet, 1, 2, "状态");
+  setCell(sheet, 2, 2, "草稿");
+  const xlsxBytes = Buffer.from(await workbookToBytes(wb));
+  const xlsxUpload = await env.files.ingest({
+    workspaceId: env.workspace.id,
+    originalName: "台账.xlsx",
+    contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    body: (async function* () { yield xlsxBytes; })(),
+  });
+  const spreadsheets = new SpreadsheetService({ fileIngestionService: env.files });
+
+  // Consecutive DOCX saves
+  const w0 = await env.word.inspect({ workspaceId: env.workspace.id, fileId: env.upload.fileId });
+  const w1 = await env.word.replaceText({ workspaceId: env.workspace.id, fileId: env.upload.fileId, expectedVersion: w0.version, find: "第一版内容", replace: "第二版内容" });
+  const w2 = await env.word.replaceText({ workspaceId: env.workspace.id, fileId: env.upload.fileId, expectedVersion: w1.newVersion, find: "第二段内容", replace: "已审核内容" });
+
+  // Consecutive XLSX saves
+  const x0 = await spreadsheets.inspect({ workspaceId: env.workspace.id, fileId: xlsxUpload.fileId, sheet: "Sheet1" });
+  const x1 = await spreadsheets.updateCells({ workspaceId: env.workspace.id, fileId: xlsxUpload.fileId, expectedVersion: x0.version, sheet: "Sheet1", edits: [{ cell: "B2", value: "一审" }] });
+  const x2 = await spreadsheets.updateCells({ workspaceId: env.workspace.id, fileId: xlsxUpload.fileId, expectedVersion: x1.newVersion, sheet: "Sheet1", edits: [{ cell: "B2", value: "二审" }] });
+
+  // Alternating DOCX <-> XLSX edits
+  const w3 = await env.word.replaceText({ workspaceId: env.workspace.id, fileId: env.upload.fileId, expectedVersion: w2.newVersion, find: "第二版内容", replace: "终版内容" });
+  const x3 = await spreadsheets.updateCells({ workspaceId: env.workspace.id, fileId: xlsxUpload.fileId, expectedVersion: x2.newVersion, sheet: "Sheet1", edits: [{ cell: "B2", value: "终稿" }] });
+
+  assert.equal((await env.word.inspect({ workspaceId: env.workspace.id, fileId: env.upload.fileId })).version, w3.newVersion);
+  assert.equal((await spreadsheets.inspect({ workspaceId: env.workspace.id, fileId: xlsxUpload.fileId, sheet: "Sheet1" })).version, x3.newVersion);
+});

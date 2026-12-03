@@ -9,7 +9,7 @@ type ChatInputProps = {
   webSearch: boolean;
   webSearchAvailable: boolean;
   externalDraft?: { text: string; seq: number } | null;
-  onSend: (content: string) => void;
+  onSend: (content: string) => boolean | void;
   onStop: () => void;
   onThinkingChange: (enabled: boolean) => void;
   onWebSearchChange: (enabled: boolean) => void;
@@ -71,7 +71,9 @@ export default function ChatInput({
       return;
     }
 
-    onSend(content);
+    if (onSend(content) === false) {
+      return;
+    }
     setValue("");
   }
 

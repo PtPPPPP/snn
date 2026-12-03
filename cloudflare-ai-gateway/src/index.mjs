@@ -1,5 +1,26 @@
 import { normalizeThinking, normalizeWebSearch, validateMessages } from "../../shared/ai-validation.mjs";
 
+const SESSION_ID_SEG = "snn-agent-[a-z0-9-]{8,80}";
+const RUN_ID_SEG = "snn-run-[a-z0-9-]{8,80}";
+const FILE_ID_SEG = "snn-file-[a-z0-9-]{8,80}";
+const UPLOAD_ID_SEG = "snn-upload-[a-z0-9-]{8,120}";
+
+const AGENT_ROUTE_PATTERNS = [
+  { pattern: new RegExp(`^/api/agent/catalog$`), methods: { GET: "read" } },
+  { pattern: new RegExp(`^/api/agent/sessions$`), methods: { GET: "read", POST: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}$`), methods: { DELETE: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/runs$`), methods: { POST: "stream" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/runs/${RUN_ID_SEG}/cancel$`), methods: { POST: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files$`), methods: { GET: "read", POST: "upload" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files/${FILE_ID_SEG}$`), methods: { GET: "download", DELETE: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files/${FILE_ID_SEG}/preview$`), methods: { GET: "read" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files/${FILE_ID_SEG}/content$`), methods: { PUT: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads$`), methods: { POST: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads/${UPLOAD_ID_SEG}/chunks/[0-9]+$`), methods: { PUT: "upload" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads/${UPLOAD_ID_SEG}/complete$`), methods: { POST: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads/${UPLOAD_ID_SEG}$`), methods: { DELETE: "mutate" } },
+];
+
 class OriginError extends Error {
   constructor(kind, status = null) {
     super(kind);
@@ -23,46 +44,54 @@ function allowedOrigins(environment) {
 function isAllowedOrigin(request, environment) {
   const origin = request.headers.get("origin");
   if (!origin) {
-    return { allowed: true, origin: null };
+    return { allowed: true, origin: null, missing: true };
   }
 
-  return { allowed: allowedOrigins(environment).includes(origin), origin };
+  return { allowed: allowedOrigins(environment).includes(origin), origin, missing: false };
 }
 
-function corsHeaders(origin) {
+function corsHeaders(origin, { agent = false } = {}) {
   if (!origin) {
     return {};
   }
 
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
+    "access-control-allow-methods": agent ? "GET, POST, PUT, DELETE, OPTIONS" : "GET, POST, OPTIONS",
+    "access-control-allow-headers": agent
+      ? "content-type, x-snn-file-name, x-snn-file-content-type"
+      : "content-type",
+    ...(agent ? { "access-control-allow-credentials": "true" } : {}),
     vary: "Origin",
   };
 }
 
-function jsonResponse(status, body, origin) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      ...corsHeaders(origin),
-    },
+function jsonResponse(status, body, origin, { agent = false, extraHeaders } = {}) {
+  const headers = new Headers({
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    ...corsHeaders(origin, { agent }),
   });
+  appendExtraHeaders(headers, extraHeaders);
+  return new Response(JSON.stringify(body), { status, headers });
 }
 
-function sseResponse(body, origin) {
-  return new Response(body, {
-    status: 200,
-    headers: {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      "x-accel-buffering": "no",
-      ...corsHeaders(origin),
-    },
+function sseResponse(body, origin, { agent = false, extraHeaders } = {}) {
+  const headers = new Headers({
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    "x-accel-buffering": "no",
+    ...corsHeaders(origin, { agent }),
   });
+  appendExtraHeaders(headers, extraHeaders);
+  return new Response(body, { status: 200, headers });
+}
+
+function appendExtraHeaders(headers, extraHeaders) {
+  if (!extraHeaders) return;
+  for (const [key, value] of extraHeaders) {
+    headers.append(key, value);
+  }
 }
 
 function requestId() {
@@ -101,7 +130,7 @@ function originHeaders(environment) {
   };
 }
 
-async function fetchOrigin(fetchImpl, environment, path, init, externalSignal) {
+async function fetchOrigin(fetchImpl, environment, path, init, externalSignal, { throwOnHttpError = true } = {}) {
   const controller = new AbortController();
   const timeoutMs = parsePositiveInteger(environment.AI_ORIGIN_CONNECT_TIMEOUT_MS, 45_000);
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -123,7 +152,7 @@ async function fetchOrigin(fetchImpl, environment, path, init, externalSignal) {
       signal: controller.signal,
     });
 
-    if (!response.ok) {
+    if (throwOnHttpError && !response.ok) {
       throw new OriginError("http", response.status);
     }
 
@@ -215,6 +244,75 @@ function streamWithIdleTimeout(origin, timeoutMs, requestId) {
   });
 }
 
+function matchAgentRoute(pathname, method) {
+  if (pathname !== "/api/agent" && !pathname.startsWith("/api/agent/")) {
+    return null;
+  }
+  for (const route of AGENT_ROUTE_PATTERNS) {
+    if (route.pattern.test(pathname)) {
+      if (method === "OPTIONS") return { matched: true, methodAllowed: true, kind: "options" };
+      const kind = route.methods[method];
+      return kind ? { matched: true, methodAllowed: true, kind } : { matched: true, methodAllowed: false, kind: null };
+    }
+  }
+  return { matched: false, methodAllowed: false, kind: null };
+}
+
+function projectCapabilities(rawCapabilities) {
+  const out = {
+    thinking: rawCapabilities?.thinking === true,
+    webSearch: rawCapabilities?.webSearch === true,
+  };
+  if (typeof rawCapabilities?.agent === "boolean") {
+    out.agent = rawCapabilities.agent;
+  }
+  if (typeof rawCapabilities?.attachments === "boolean") {
+    out.attachments = rawCapabilities.attachments;
+  }
+  const readiness = rawCapabilities?.agentReadiness;
+  if (readiness && typeof readiness === "object" && !Array.isArray(readiness)) {
+    out.agentReadiness = {
+      ...(typeof readiness.configured === "boolean" ? { configured: readiness.configured } : {}),
+      ...(typeof readiness.state === "string" ? { state: readiness.state } : {}),
+      ...(typeof readiness.runtimeReady === "boolean" ? { runtimeReady: readiness.runtimeReady } : {}),
+      ...(typeof readiness.toolsReady === "string" ? { toolsReady: readiness.toolsReady } : {}),
+      ...(typeof readiness.modelToolCallingVerified === "string"
+        ? { modelToolCallingVerified: readiness.modelToolCallingVerified }
+        : {}),
+    };
+  }
+  return out;
+}
+
+function collectAgentResponseHeaders(originResponse, origin) {
+  const headers = new Headers({
+    "cache-control": "no-store",
+    ...corsHeaders(origin, { agent: true }),
+  });
+  for (const name of ["content-type", "content-disposition", "content-length"]) {
+    const val = originResponse.headers.get(name);
+    if (val) headers.set(name, val);
+  }
+  const setCookies = typeof originResponse.headers.getSetCookie === "function"
+    ? originResponse.headers.getSetCookie()
+    : originResponse.headers.get("set-cookie")
+      ? [originResponse.headers.get("set-cookie")]
+      : [];
+  for (const cookie of setCookies) {
+    headers.append("set-cookie", cookie);
+  }
+  return headers;
+}
+
+function forwardAgentRequestHeaders(request) {
+  const headers = {};
+  for (const name of ["origin", "cookie", "content-type", "x-snn-file-name", "x-snn-file-content-type"]) {
+    const val = request.headers.get(name);
+    if (val !== null) headers[name] = val;
+  }
+  return headers;
+}
+
 function safeLog(logger, data) {
   logger.log(JSON.stringify(data));
 }
@@ -223,15 +321,116 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
   const startedAt = Date.now();
   const id = requestId();
   const url = new URL(request.url);
-  const { allowed, origin } = isAllowedOrigin(request, environment);
+  const { allowed, origin, missing: originMissing } = isAllowedOrigin(request, environment);
   let responseStatus = 500;
   let originStatus = null;
   let rateLimited = false;
 
   try {
+    const agentRoute = matchAgentRoute(url.pathname, request.method);
     if (!allowed) {
       responseStatus = 403;
       return jsonResponse(responseStatus, { error: "Origin is not allowed", requestId: id }, null);
+    }
+
+    if (agentRoute) {
+      if (!agentRoute.matched) {
+        responseStatus = 404;
+        return jsonResponse(responseStatus, { error: "Not found", requestId: id }, origin, { agent: true });
+      }
+      if (request.method === "OPTIONS") {
+        if (originMissing || !allowed) {
+          responseStatus = 403;
+          return jsonResponse(responseStatus, { error: "Origin is not allowed", requestId: id }, null, { agent: true });
+        }
+        responseStatus = 204;
+        return new Response(null, { status: responseStatus, headers: corsHeaders(origin, { agent: true }) });
+      }
+      if (!agentRoute.methodAllowed) {
+        responseStatus = 405;
+        return jsonResponse(responseStatus, { error: "Method not allowed", requestId: id }, origin, { agent: true });
+      }
+      if (request.method !== "GET" && (originMissing || !allowed)) {
+        responseStatus = 403;
+        return jsonResponse(responseStatus, { error: "Origin is not allowed", requestId: id }, null, { agent: true });
+      }
+
+      const limiter = agentRoute.kind === "read" || agentRoute.kind === "download"
+        ? environment.AI_STATUS_RATE_LIMIT
+        : environment.AI_CHAT_RATE_LIMIT;
+      const withinLimit = await enforceRateLimit(limiter, request);
+      if (!withinLimit) {
+        rateLimited = true;
+        responseStatus = 429;
+        return jsonResponse(responseStatus, { error: "Too many requests", requestId: id }, origin, { agent: true });
+      }
+
+      const maxAgentBytes = agentRoute.kind === "upload"
+        ? parsePositiveInteger(environment.MAX_AGENT_UPLOAD_BODY_BYTES, 55_000_000)
+        : parsePositiveInteger(environment.MAX_CHAT_BODY_BYTES, 65_536);
+
+      let bodyPayload;
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        const contentLength = Number.parseInt(request.headers.get("content-length") || "0", 10);
+        if (contentLength > maxAgentBytes) {
+          responseStatus = 413;
+          return jsonResponse(responseStatus, { error: "Request is too large", requestId: id }, origin, { agent: true });
+        }
+        const bytes = await request.arrayBuffer();
+        if (bytes.byteLength > maxAgentBytes) {
+          responseStatus = 413;
+          return jsonResponse(responseStatus, { error: "Request is too large", requestId: id }, origin, { agent: true });
+        }
+        bodyPayload = bytes.byteLength > 0 ? bytes : undefined;
+      }
+
+      try {
+        const originRequest = await fetchOrigin(
+          fetchImpl,
+          environment,
+          url.pathname + url.search,
+          {
+            method: request.method,
+            headers: forwardAgentRequestHeaders(request),
+            ...(bodyPayload !== undefined ? { body: bodyPayload } : {}),
+          },
+          request.signal,
+          { throwOnHttpError: false },
+        );
+        originStatus = originRequest.response.status;
+
+        if (agentRoute.kind === "stream" && originRequest.response.ok) {
+          const setCookies = typeof originRequest.response.headers.getSetCookie === "function"
+            ? originRequest.response.headers.getSetCookie().map((c) => ["set-cookie", c])
+            : [];
+          responseStatus = 200;
+          return sseResponse(
+            streamWithIdleTimeout(
+              originRequest,
+              parsePositiveInteger(environment.AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS, 60_000),
+              id,
+            ),
+            origin,
+            { agent: true, extraHeaders: setCookies },
+          );
+        }
+
+        const headers = collectAgentResponseHeaders(originRequest.response, origin);
+        let responseBody = null;
+        try {
+          if (originStatus !== 204) {
+            responseBody = await originRequest.response.arrayBuffer();
+          }
+        } finally {
+          originRequest.cleanup();
+        }
+        responseStatus = originStatus;
+        return new Response(responseBody, { status: originStatus, headers });
+      } catch (error) {
+        originStatus = error.status ?? null;
+        responseStatus = error.kind === "timeout" ? 504 : 503;
+        return jsonResponse(responseStatus, { error: "SNN AI service is unavailable", requestId: id }, origin, { agent: true });
+      }
     }
 
     const isStatus = url.pathname === "/api/ai/status";
@@ -276,7 +475,8 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
                 online: body.online,
                 model: typeof body.model === "string" ? body.model : null,
                 status: body.status,
-                capabilities: { thinking: body?.capabilities?.thinking === true, webSearch: body?.capabilities?.webSearch === true },
+                capabilities: projectCapabilities(body.capabilities),
+                ...(typeof body.releaseId === "string" ? { releaseId: body.releaseId } : {}),
               }
             : { online: false, model: null, status: "offline", capabilities: { thinking: false, webSearch: false } },
           origin,

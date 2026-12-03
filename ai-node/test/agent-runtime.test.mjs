@@ -533,3 +533,120 @@ test("session controller uses one server policy and isolates same-session owners
   controller.finish(created.sessionId, run.runId);
   assert.equal(controller.activeRunId(created.sessionId), undefined);
 });
+
+test("session controller enforces per-turn server toolPolicy across edit/read/edit switches, resumed sessions, and legacy calls", async (t) => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { WorkspaceManager } = await import("../src/agent/workspace/workspace-manager.mjs");
+  const { SessionMetadataStore } = await import("../src/agent/session-metadata-store.mjs");
+  const { createDefaultCapabilityResolver } = await import("../src/agent/capabilities/built-ins.mjs");
+
+  const root = await mkdtemp(join(tmpdir(), "snn-policy-ws-"));
+  const metaRoot = await mkdtemp(join(tmpdir(), "snn-policy-meta-"));
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+    await rm(metaRoot, { recursive: true, force: true });
+  });
+
+  const workspaceManager = new WorkspaceManager();
+  const workspace = await workspaceManager.register(root, { id: "snn-workspace-policy" });
+  const metadataStore = new SessionMetadataStore(metaRoot);
+  const resolver = createDefaultCapabilityResolver();
+
+  function makeHarness(recordedRuns) {
+    return {
+      async start() {},
+      async close() {},
+      async resumeSession(sessionId, toolPolicy) {
+        recordedRuns.push({ kind: "resume", sessionId, toolPolicy });
+      },
+      session(sessionId) {
+        return {
+          async run(contentBlocks, options) {
+            recordedRuns.push({ kind: "run", sessionId, contentBlocks, toolPolicy: options.toolPolicy });
+            options.onNotification({
+              method: "session.event",
+              params: { sessionId, event: { type: "turn/end", data: { reason: { kind: "completed" } } } },
+            });
+          },
+          async cancel() {},
+        };
+      },
+    };
+  }
+
+  const recorded1 = [];
+  const client1 = new DshClient({ createHarness: () => makeHarness(recorded1), harnessOptions: {} });
+  const runtime1 = new DshRuntimeAdapter({ client: client1 });
+  const manager1 = new AgentRuntimeManager({ createRuntime: async () => runtime1 });
+  const controller1 = new AgentSessionController({
+    manager: manager1,
+    capabilityResolver: resolver,
+    workspace,
+    workspaceManager,
+    metadataStore,
+    skillId: "workspace-editor",
+  });
+
+  const created = await controller1.createSession({ workspaceId: workspace.id, skillId: "workspace-editor" });
+  const expectedEditor = resolver.resolve({ workspace, skillId: "workspace-editor" }).dshToolPolicy;
+  const expectedReader = resolver.resolve({ workspace, skillId: "workspace-reader" }).dshToolPolicy;
+
+  const r1 = await controller1.startRun(created.sessionId, { message: "turn 1 edit", skillId: "workspace-editor" });
+  await collect(r1.events);
+  controller1.finish(created.sessionId, r1.runId);
+
+  const r2 = await controller1.startRun(created.sessionId, { message: "turn 2 read", skillId: "workspace-reader" });
+  await collect(r2.events);
+  controller1.finish(created.sessionId, r2.runId);
+
+  const r3 = await controller1.startRun(created.sessionId, { message: "turn 3 edit", skillId: "workspace-editor" });
+  await collect(r3.events);
+  controller1.finish(created.sessionId, r3.runId);
+
+  // Legacy/unqualified call without override falls back to bound session skill
+  const r4 = await controller1.startRun(created.sessionId, "turn 4 default");
+  await collect(r4.events);
+  controller1.finish(created.sessionId, r4.runId);
+
+  const sdkRuns1 = recorded1.filter((entry) => entry.kind === "run");
+  assert.equal(sdkRuns1.length, 4);
+  assert.deepEqual(sdkRuns1[0].toolPolicy, expectedEditor);
+  assert.deepEqual(sdkRuns1[1].toolPolicy, expectedReader);
+  for (const writeTool of ["fs.write", "fs.edit", "workspace.word.patch", "workspace.spreadsheet.patch"]) {
+    assert.equal(sdkRuns1[1].toolPolicy.rules.some((rule) => rule.toolName === writeTool), false);
+  }
+  assert.deepEqual(sdkRuns1[2].toolPolicy, expectedEditor);
+  assert.deepEqual(sdkRuns1[3].toolPolicy, expectedEditor);
+
+  await manager1.dispose();
+
+  // Resumed session across restart: default binding is editor, then switch to read-only and back
+  const recorded2 = [];
+  const client2 = new DshClient({ createHarness: () => makeHarness(recorded2), harnessOptions: {} });
+  const runtime2 = new DshRuntimeAdapter({ client: client2 });
+  const manager2 = new AgentRuntimeManager({ createRuntime: async () => runtime2 });
+  const controller2 = new AgentSessionController({
+    manager: manager2,
+    capabilityResolver: resolver,
+    workspace,
+    workspaceManager,
+    metadataStore,
+    skillId: "workspace-reader",
+  });
+  await controller2.resumeSession(created.sessionId);
+  const r5 = await controller2.startRun(created.sessionId, { message: "resumed read", skillId: "workspace-reader" });
+  await collect(r5.events);
+  controller2.finish(created.sessionId, r5.runId);
+
+  const r6 = await controller2.startRun(created.sessionId, "resumed bound default");
+  await collect(r6.events);
+  controller2.finish(created.sessionId, r6.runId);
+
+  const sdkRuns2 = recorded2.filter((entry) => entry.kind === "run");
+  assert.equal(sdkRuns2.length, 2);
+  assert.deepEqual(sdkRuns2[0].toolPolicy, expectedReader);
+  assert.deepEqual(sdkRuns2[1].toolPolicy, expectedEditor);
+  await manager2.dispose();
+});

@@ -20,14 +20,17 @@ for (const [name, viewport] of viewports) {
     await page.goto("/", { waitUntil: "load" });
     await expect(page.locator("[data-site-shell]")).toBeVisible();
     await expect(page.locator("[data-site-shell] img")).toBeVisible();
-    await expect(page.getByRole("link", { name: /和 SNN AI 对话/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: "SNN AI 工作台", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "打开 SNN AI 工作台 ↗", exact: true })).toBeVisible();
+    await expect(page.locator("main")).toHaveCount(1);
     await expect(page.locator("main h1")).toBeVisible();
+    await expect(page.locator("main h1")).toContainText("从一条线，");
     await expect(page.locator('#join a[href="/join/interview"]')).toBeVisible();
     await expect(page.locator('#learning-lab a[href="/ai"]')).toBeVisible();
     await expect(page.locator('#learning-lab a[href="/news"]')).toBeVisible();
-    for (const section of ["about", "projects", "activities", "join"]) {
+    for (const section of ["learning-lab", "projects", "activities", "join"]) {
       await expect(page.locator(`#${section}`)).toBeVisible();
-      await expect(page.locator(`#${section} h2`)).toBeVisible();
+      await expect(page.locator(`#${section} h2`).first()).toBeVisible();
     }
     await expect(page.locator('#join img')).toHaveAttribute("alt", /二维码/);
     await expect(page.locator("footer")).toBeVisible();
@@ -82,7 +85,7 @@ test("homepage reuses inlined CSS with zero duplicate requests and loads styles 
 
   // Client-side Link navigation to /join/interview must still fetch target route CSS.
   const interviewCssPromise = page.waitForResponse((resp) => resp.url().includes(".css") && resp.status() === 200);
-  await page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "入社面试" }).click();
+  await page.locator('#join a[href="/join/interview"]').click();
   await page.waitForURL("**/join/interview");
   const interviewCssResp = await interviewCssPromise;
   expect(interviewCssResp.ok()).toBe(true);
@@ -350,3 +353,122 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
     expect(geometry.composerTop - geometry.bubbleBottom).toBeGreaterThanOrEqual(8);
   });
 }
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  test(`QuickJumpModal traps Tab/Shift+Tab focus and restores focus on close (${viewport.width}px)`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/", { waitUntil: "load" });
+    await page.waitForFunction(() => typeof window.__VINEXT_HYDRATED_AT === "number");
+
+    const trigger = page.getByRole("button", { name: "快速跳转" });
+    await trigger.focus();
+    await trigger.click();
+
+    const dialog = page.getByRole("dialog", { name: "SNN 快速跳转" });
+    await expect(dialog).toBeVisible();
+    const input = dialog.locator("input");
+    await expect(input).toBeFocused();
+
+    // Shift+Tab from first element wraps to last focusable inside modal (never background)
+    await page.keyboard.press("Shift+Tab");
+    const lastFocusedInside = await dialog.evaluate((el) => {
+      const active = document.activeElement;
+      const items = [...el.querySelectorAll("button:not([disabled]), input:not([disabled])")];
+      return active === items[items.length - 1];
+    });
+    expect(lastFocusedInside).toBe(true);
+
+    // Tab wraps back to input, then to ESC button
+    await page.keyboard.press("Tab");
+    await expect(input).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "ESC" })).toBeFocused();
+
+    // Escape closes and restores focus to trigger
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+
+    // Clicking ESC button closes and restores focus
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "ESC" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+
+    // Clicking backdrop closes and restores focus
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.click({ position: { x: 4, y: 4 } });
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await assertNoOverflow(page);
+  });
+}
+
+test("AI chat enforces outbound context window across 13+ rounds, keeps full history on reload, and supports stop", async ({ page }) => {
+  await mockAiStatusOffline(page);
+  const sentPayloads = [];
+  let holdStream = false;
+  await page.route("**/api/ai/chat/stream", async (route) => {
+    const payload = route.request().postDataJSON();
+    sentPayloads.push(payload);
+    if (holdStream) {
+      await new Promise((r) => setTimeout(r, 1500));
+      return route.abort().catch(() => {});
+    }
+    const lastText = payload.messages.at(-1).content;
+    return route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: `event: delta\ndata: ${JSON.stringify({ text: `reply:${lastText}` })}\n\nevent: done\ndata: {"model":"test","requestId":"r1"}\n\n`,
+    });
+  });
+
+  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  const initialMessages = [];
+  for (let i = 1; i <= 12; i += 1) {
+    initialMessages.push({ role: "user", content: `Q${i}` });
+    initialMessages.push({ role: "assistant", content: `A${i}` });
+  }
+  await seedConversation(page, { id: "window-13", title: "Window 13", createdAt: Date.now(), updatedAt: Date.now(), messages: initialMessages, version: 1 });
+  await page.reload({ waitUntil: "domcontentloaded" });
+
+  // Turn 13 (25 total local messages -> outbound trims oldest complete turn to 23 messages)
+  await page.fill("#ai-message", "Q13");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("reply:Q13", { exact: true })).toBeVisible();
+  expect(sentPayloads[0].messages.length).toBe(23);
+  expect(sentPayloads[0].messages[0]).toEqual({ role: "user", content: "Q2" });
+  expect(sentPayloads[0].messages.at(-1)).toEqual({ role: "user", content: "Q13" });
+
+  // Turn 14
+  await page.fill("#ai-message", "Q14");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("reply:Q14", { exact: true })).toBeVisible();
+  expect(sentPayloads[1].messages.length).toBe(23);
+  expect(sentPayloads[1].messages[0]).toEqual({ role: "user", content: "Q3" });
+
+  // Full history survives reload
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Q1", { exact: true })).toBeVisible();
+  await expect(page.getByText("reply:Q14", { exact: true })).toBeVisible();
+
+  // Over-limit input preserves user draft so the user can edit it
+  await page.fill("#ai-message", "字".repeat(12_000));
+  await page.evaluate(() => {
+    const input = document.querySelector("#ai-message");
+    if (input instanceof HTMLTextAreaElement) input.maxLength = 20000;
+  });
+  await page.fill("#ai-message", "字".repeat(12_001));
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(page.getByText(/超出单次发送限制/)).toBeVisible();
+  expect(await page.locator("#ai-message").inputValue()).toHaveLength(12_001);
+
+  // Stop generation works cleanly
+  holdStream = true;
+  await page.fill("#ai-message", "Q15-stop");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "停止生成" }).click();
+  await expect(page.getByText("生成已停止。")).toBeVisible();
+});

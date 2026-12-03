@@ -96,8 +96,8 @@ for (const profileName of mobileProfiles) {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
 
     await page.goto(BASE_URL + "/", { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { level: 1, name: /一起学习/ })).toBeVisible();
-    await expect(page.getByRole("link", { name: /和 SNN AI 对话/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /从一条线，/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: "SNN AI 工作台", exact: true })).toBeVisible();
     await noDocumentOverflow(page);
 
     await mockAiStatus(page);
@@ -116,7 +116,7 @@ for (const [label, width, height] of portraitViewports) {
     const context = await browser.newContext(mobileContextOptions(width, height));
     const page = await context.newPage();
     await page.goto(BASE_URL + "/", { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { level: 1, name: /一起学习/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /从一条线，/ })).toBeVisible();
     await noDocumentOverflow(page);
     if (label === "320x568" || label === "390x844") {
       await page.screenshot({ path: `${SCREENSHOT_DIR}/home-${label.split("x")[0]}-top.png`, fullPage: false });
@@ -254,7 +254,7 @@ test("mobile reduced motion keeps the Hero static", async ({ browser }) => {
   const page = await context.newPage();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(BASE_URL + "/", { waitUntil: "networkidle" });
-  const diagram = page.getByRole("img", { name: /字符网络/ });
+  const diagram = page.locator('svg[data-snn-hero-field="true"]');
   await expect(diagram).toBeVisible();
   expect(await diagram.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
   await noDocumentOverflow(page);

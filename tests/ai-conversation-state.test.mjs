@@ -414,3 +414,43 @@ test("deleteConversationLifecycle returns updated remaining list for non-active 
   shouldFailOpen = false;
   assert.deepEqual(await store.listConversations(), []);
 });
+
+test("buildOutboundChatPayload keeps complete turns within message, char, and UTF-8 byte limits", async () => {
+  const { buildOutboundChatPayload, validateMessages, MAX_CHAT_BODY_BYTES, MAX_MESSAGES, MAX_TOTAL_CHARACTERS } = await import("../shared/ai-validation.mjs");
+
+  // 13th round: 24 history messages (12 turns) + 1 current user prompt = 25 -> trims oldest complete turn (23 messages)
+  const history12 = [];
+  for (let i = 1; i <= 12; i += 1) {
+    history12.push({ role: "user", content: `Q${i}` });
+    history12.push({ role: "assistant", content: `A${i}` });
+  }
+  const turn13 = buildOutboundChatPayload({ history: history12, message: "Q13", thinking: true, webSearch: false });
+  assert.equal(turn13.ok, true);
+  assert.equal(turn13.trimmed, true);
+  assert.equal(turn13.messages.length, 23);
+  assert.ok(turn13.messages.length <= MAX_MESSAGES);
+  assert.deepEqual(turn13.messages[0], { role: "user", content: "Q2" });
+  assert.deepEqual(turn13.messages.at(-1), { role: "user", content: "Q13" });
+  assert.ok(validateMessages(turn13.messages));
+
+  // Long Chinese messages respect serialized UTF-8 byte cap before character cap
+  const chineseTurn = "中文长句测试。".repeat(1200); // 8400 chars (~25200 UTF-8 bytes)
+  const chineseHistory = [
+    { role: "user", content: chineseTurn },
+    { role: "assistant", content: chineseTurn },
+    { role: "user", content: "最新问题" },
+    { role: "assistant", content: "最新回答" },
+  ];
+  const packed = buildOutboundChatPayload({ history: chineseHistory, message: chineseTurn });
+  assert.equal(packed.ok, true);
+  assert.ok(Buffer.byteLength(JSON.stringify({ messages: packed.messages, thinking: false, webSearch: false }), "utf8") <= MAX_CHAT_BODY_BYTES);
+  assert.ok(packed.messages.reduce((s, m) => s + m.content.length, 0) <= MAX_TOTAL_CHARACTERS);
+  assert.equal(packed.messages[0].content, "最新问题");
+  assert.equal(packed.messages.at(-1).content, chineseTurn);
+
+  // Current message alone exceeding byte or character limit fails cleanly so UI keeps draft
+  const tooLongChars = buildOutboundChatPayload({ history: [], message: "a".repeat(12_001) });
+  assert.deepEqual(tooLongChars, { ok: false, reason: "message_too_long" });
+  const tooLongBytes = buildOutboundChatPayload({ history: [], message: "字".repeat(10_000), maxBodyBytes: 1024 });
+  assert.deepEqual(tooLongBytes, { ok: false, reason: "message_too_long" });
+});

@@ -76,7 +76,7 @@ export function Nav(){
   const outside=(e:PointerEvent)=>{if(menu.current?.open && e.target instanceof Node && !shell.current?.contains(e.target))closeMenu();};
   const escape=(e:KeyboardEvent)=>{
    if(e.key==='Escape'){
-    if(quickOpen){setQuickOpen(false);return;}
+    if(quickOpen)return;
     if(menu.current?.open){closeMenu();menu.current.querySelector('summary')?.focus();}
    }
   };

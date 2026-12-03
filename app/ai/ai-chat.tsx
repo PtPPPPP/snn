@@ -32,6 +32,7 @@ import DeleteConversationDialog from "./delete-conversation-dialog";
 import styles from "./ai-chat.module.css";
 import { buildConversationSnapshot, canApplyGeneration, canApplyNavigation } from "../../lib/ai-conversation-state.mjs";
 import { deleteConversationLifecycle, saveConversationWithNotice } from "../../lib/ai-conversation-lifecycle.mjs";
+import { buildOutboundChatPayload } from "../../shared/ai-validation.mjs";
 import ModeSwitch, { type ChatMode } from "./mode-switch";
 import { useAgent } from "./use-agent";
 import AgentComposer from "./agent-composer";
@@ -422,7 +423,21 @@ export default function AiChat() {
     webSearchPreference.write(enabled);
   }
 
-  function sendMessage(content: string) {
+  function sendMessage(content: string): boolean {
+    const activeThinking = thinkingMode;
+    const activeWebSearch = webSearchMode && webSearchAvailable;
+    const cleanHistory = messages.filter((m) => m.content.trim() !== "");
+    const outbound = buildOutboundChatPayload({
+      history: cleanHistory.map(({ role, content: mc }) => ({ role, content: mc })),
+      message: content,
+      thinking: activeThinking,
+      webSearch: activeWebSearch,
+    });
+    if (!outbound.ok) {
+      setStreamNotice("当前输入超出单次发送限制，请精简后再试。");
+      return false;
+    }
+
     let convId = activeIdRef.current;
     if (!convId) {
       const fresh = createConversation();
@@ -432,11 +447,8 @@ export default function AiChat() {
       setActiveConversationId(convId);
     }
 
-    const activeThinking = thinkingMode;
-    const activeWebSearch = webSearchMode && webSearchAvailable;
     const userMessage = createUiMessage("user", content);
     const assistantMessage = createUiMessage("assistant", "");
-    const cleanHistory = messages.filter((m) => m.content.trim() !== "");
     const requestMessages = [...cleanHistory, userMessage];
     const nextMessages = [...requestMessages, assistantMessage];
     const controller = new AbortController();
@@ -472,7 +484,7 @@ export default function AiChat() {
     const sentConvId = convId;
 
     void streamChatMessage({
-      messages: requestMessages.map(({ role, content: mc }) => ({ role, content: mc })),
+      messages: outbound.messages,
       thinking: activeThinking,
       webSearch: activeWebSearch,
       signal: controller.signal,
@@ -567,6 +579,7 @@ export default function AiChat() {
           requestConversationIdRef.current = null;
         }
       });
+    return true;
   }
 
   function handleDelete(id: string) {

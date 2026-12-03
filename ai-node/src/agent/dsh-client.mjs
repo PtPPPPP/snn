@@ -48,6 +48,11 @@ export class DshClient {
     return { sessionId };
   }
 
+  /** Whether this client currently tracks a live session handle. */
+  hasSession(sessionId) {
+    return typeof sessionId === "string" && this.#sessions.has(sessionId);
+  }
+
   /** Reopen a session known by this process; cold persisted resume is not on the official SDK wire. */
   async resumeSession({ sessionId, toolPolicy }) {
     await this.start();
@@ -68,13 +73,14 @@ export class DshClient {
   }
 
   /** Send one prompt through the official high-level session API. */
-  async sendMessage({ sessionId, contentBlocks, onNotification }) {
+  async sendMessage({ sessionId, contentBlocks, toolPolicy, onNotification }) {
     await this.start();
     requireSessionId(sessionId);
     if (!Array.isArray(contentBlocks)) throw new TypeError("contentBlocks must be an array");
     if (!this.#sessions.has(sessionId)) throw new AgentSessionNotFoundError(sessionId);
     const session = this.#harness.session(sessionId);
-    return session.run(contentBlocks, { onNotification, toolPolicy: this.#sessions.get(sessionId) });
+    const effectiveToolPolicy = toolPolicy ?? this.#sessions.get(sessionId);
+    return session.run(contentBlocks, { onNotification, toolPolicy: effectiveToolPolicy });
   }
 
   /** Official SDK per-session cancel request for one known live session. */

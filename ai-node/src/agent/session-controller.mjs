@@ -9,6 +9,7 @@ const RUN_ID_PATTERN = /^snn-run-[a-z0-9-]{8,80}$/;
 export class AgentSessionController {
   #manager;
   #active = new Map();
+  #knownRuntimeSessions = new Map();
   #toolMetadata;
   #maxMessageLength;
   #capabilityResolver;
@@ -41,6 +42,7 @@ export class AgentSessionController {
     if (this.#metadataStore) await this.#metadataStore.create(sessionId, context.binding);
     try { await runtime.createSession({ sessionId, toolPolicy: context.capability.dshToolPolicy }); }
     catch (error) { if (this.#metadataStore) await this.#metadataStore.delete(sessionId); throw error; }
+    this.#knownRuntimeSessions.set(sessionId, runtime);
     return {
       sessionId,
       status: "created",
@@ -59,6 +61,7 @@ export class AgentSessionController {
     const context = await this.#contextForSession(sessionId);
     const runtime = await this.#runtimeFor(context.binding).then((manager) => manager.ensureReady());
     await runtime.resumeSession({ sessionId, toolPolicy: context.capability.dshToolPolicy });
+    this.#knownRuntimeSessions.set(sessionId, runtime);
     return { sessionId, status: "resumed" };
   }
   /**
@@ -80,7 +83,20 @@ export class AgentSessionController {
     const attachmentContext = await this.#resolveAttachmentContext(context.binding.workspaceId, fileIds);
     const manager = await this.#runtimeFor(context.binding);
     const runtime = await manager.ensureReady();
-    const run = runtime.sendMessage({ sessionId, content: this.#content(message, context.capability, attachmentContext) });
+    if (this.#metadataStore) {
+      const hasLiveSession = typeof runtime.hasSession === "function"
+        ? runtime.hasSession(sessionId)
+        : this.#knownRuntimeSessions.get(sessionId) === runtime;
+      if (!hasLiveSession) {
+        await runtime.resumeSession({ sessionId, toolPolicy: context.capability.dshToolPolicy });
+        this.#knownRuntimeSessions.set(sessionId, runtime);
+      }
+    }
+    const run = runtime.sendMessage({
+      sessionId,
+      content: this.#content(message, context.capability, attachmentContext),
+      toolPolicy: context.capability.dshToolPolicy,
+    });
     this.#active.set(sessionId, { runId: run.runId, manager });
     return run;
   }

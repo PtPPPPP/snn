@@ -8,9 +8,11 @@ import {RESULT_MESSAGES,type RecruitmentResult,type ResultStatus,type CandidateR
 
 type User={id:string;email:string};
 type LegacyInvitation={revoked_at:string|null};
-type Identity={invitation_id:string|null;id:string;form_version:string;user_id:string;device_hash:string|null;applicant_name:string;student_id:string;department:string;year:string;created_at:string;started_at:string|null};
+type Identity={invitation_id:string|null;id:string;form_version:string;user_id:string;device_hash:string|null;recovery_code_hash:string|null;recovery_expires_at:string|null;applicant_name:string;student_id:string;department:string;year:string;created_at:string;started_at:string|null};
 type Submission={id:string;form_version:string;question_bank_version:string;rubrics_json:string;identity_id:string|null;applicant_name:string;student_id:string;department:string;year:string;track:string;questions_json:string;answers_json:string;submitted_at:string;grades_json:string;total_score:number|null;feedback:string;reviewed_by:string;reviewed_at:string|null;review_revision:number;started_at:string|null;elapsed_seconds:number|null;result_status:ResultStatus;result_message:string;result_published_at:string|null;result_revision:number;candidate_reply:CandidateReply|null;candidate_replied_at:string|null};
 const DEVICE_COOKIE='__Host-snn-interview-device';
+const RECOVERY_ALPHABET='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const RECOVERY_TTL_MS=15*60*1000;
 const UUID=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_BODY_BYTES=100000;
 class RequestError extends Error{
@@ -57,6 +59,15 @@ function deviceToken(request:Request){
 }
 async function hash(token:string){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));return Array.from(new Uint8Array(bytes),value=>value.toString(16).padStart(2,'0')).join('');}
 function newDeviceToken(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),value=>value.toString(16).padStart(2,'0')).join('');}
+function newRecoveryCode(){
+ const raw=Array.from(crypto.getRandomValues(new Uint8Array(12)),value=>RECOVERY_ALPHABET[value%RECOVERY_ALPHABET.length]).join('');
+ return `${raw.slice(0,4)}-${raw.slice(4,8)}-${raw.slice(8,12)}`;
+}
+function normalizeRecoveryCode(value:unknown){
+ if(typeof value!=='string')return null;
+ const compact=value.normalize('NFKC').replace(/[\s-]+/g,'').toUpperCase();
+ return /^[A-Z0-9]{8,32}$/.test(compact)?compact:null;
+}
 function candidateActor(identity:Identity):User{return {id:'candidate:'+identity.id,email:''};}
 async function checkLegacyIdentity(db:InterviewDatabase,identity:Identity){
  // Preserve an explicit prior suspension; old access codes and expiry are no longer entry requirements.
@@ -105,7 +116,7 @@ export async function interviewAPI(request:Request,env:InterviewEnv):Promise<Res
    return json(state,200,existingToken?{}:{'Set-Cookie':DEVICE_COOKIE+'='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000'});
   }
   if(path==='/api/interview/identity'&&request.method==='POST'){
-   const data=profile(await body(request,env)),db=interviewDatabase(env),token=deviceToken(request);
+   const payload=await body(request,env),data=profile(payload),db=interviewDatabase(env),token=deviceToken(request);
    if(!token)throw new RequestError('请先刷新页面以建立浏览器绑定。',428,'DEVICE_REQUIRED');
    const deviceHash=await hash(token);
    const rows=await db.prepare('SELECT * FROM interview_identities WHERE form_version = ? AND (student_id = ? OR device_hash = ?)').bind(FORM_VERSION,data.studentId,deviceHash).all<Identity>();
@@ -117,16 +128,25 @@ export async function interviewAPI(request:Request,env:InterviewEnv):Promise<Res
     await checkLegacyIdentity(db,existing);
     const actor=candidateActor(existing);
     if(existing.device_hash===null){
+     const normalizedCode=normalizeRecoveryCode(payload.recoveryCode);
+     if(!normalizedCode)throw new RequestError('更换设备继续作答或查看结果需要填写负责人发放的一次性恢复码。',403,'RECOVERY_CODE_REQUIRED');
+     const nowIso=new Date().toISOString();
+     if(!existing.recovery_code_hash||!existing.recovery_expires_at||existing.recovery_expires_at<=nowIso)throw new RequestError('换设备恢复码已过期或尚未发放，请联系招新负责人重新获取。',403,'RECOVERY_CODE_EXPIRED');
+     const codeHash=await hash(normalizedCode);
+     if(codeHash!==existing.recovery_code_hash)throw new RequestError('换设备恢复码无效，请核对后重试或联系招新负责人。',403,'RECOVERY_CODE_INVALID');
+     const condition='id = ? AND device_hash IS NULL AND recovery_code_hash = ? AND recovery_expires_at > ? AND (invitation_id IS NULL OR EXISTS (SELECT 1 FROM interview_invitations WHERE id = invitation_id AND revoked_at IS NULL))';
      const result=await db.batch([
-      db.prepare('INSERT INTO interview_audit_events (id, identity_id, action, actor_user_id, actor_email, details_json, created_at) SELECT ?, id, ?, ?, ?, ?, ? FROM interview_identities WHERE id = ? AND device_hash IS NULL AND (invitation_id IS NULL OR EXISTS (SELECT 1 FROM interview_invitations WHERE id = invitation_id AND revoked_at IS NULL))').bind(crypto.randomUUID(),'device_rebound',actor.id,'','{}',new Date().toISOString(),existing.id),
-      db.prepare('UPDATE interview_identities SET device_hash = ? WHERE id = ? AND device_hash IS NULL AND (invitation_id IS NULL OR EXISTS (SELECT 1 FROM interview_invitations WHERE id = invitation_id AND revoked_at IS NULL))').bind(deviceHash,existing.id),
+      db.prepare('INSERT INTO interview_audit_events (id, identity_id, action, actor_user_id, actor_email, details_json, created_at) SELECT ?, id, ?, ?, ?, ?, ? FROM interview_identities WHERE '+condition).bind(crypto.randomUUID(),'device_rebound',actor.id,'','{}',nowIso,existing.id,codeHash,nowIso),
+      db.prepare('UPDATE interview_identities SET device_hash = ?, recovery_code_hash = NULL, recovery_expires_at = NULL WHERE '+condition).bind(deviceHash,existing.id,codeHash,nowIso),
      ]);
-     if(result[1].meta.changes!==1)throw new RequestError('身份状态已变化，请刷新页面。',409);
+     if(result[1].meta.changes!==1)throw new RequestError('恢复凭证已失效或已被其他设备领取，请联系招新负责人重新发放。',409,'RECOVERY_CONFLICT');
      existing.device_hash=deviceHash;
+     existing.recovery_code_hash=null;
+     existing.recovery_expires_at=null;
     }
     return json(await session(db,existing));
    }
-   const id=crypto.randomUUID(),identity:Identity={id,invitation_id:null,form_version:FORM_VERSION,user_id:'public:'+id,device_hash:deviceHash,applicant_name:data.name,student_id:data.studentId,department:data.department,year:data.year,created_at:new Date().toISOString(),started_at:null},actor=candidateActor(identity);
+   const id=crypto.randomUUID(),identity:Identity={id,invitation_id:null,form_version:FORM_VERSION,user_id:'public:'+id,device_hash:deviceHash,recovery_code_hash:null,recovery_expires_at:null,applicant_name:data.name,student_id:data.studentId,department:data.department,year:data.year,created_at:new Date().toISOString(),started_at:null},actor=candidateActor(identity);
    try{
     const result=await db.batch([
      db.prepare('INSERT INTO interview_identities (id, form_version, user_id, device_hash, applicant_name, student_id, department, year, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM interview_submissions WHERE form_version = ? AND UPPER(TRIM(student_id)) = ?)').bind(identity.id,FORM_VERSION,identity.user_id,deviceHash,data.name,data.studentId,data.department,data.year,identity.created_at,FORM_VERSION,data.studentId),
@@ -231,7 +251,7 @@ export async function interviewAPI(request:Request,env:InterviewEnv):Promise<Res
   if(path==='/api/interview/identities'&&request.method==='GET'){
    const [count,list]=await Promise.all([
     db.prepare('SELECT COUNT(*) AS total FROM interview_identities WHERE form_version = ?').bind(FORM_VERSION).first<{total:number}>(),
-    db.prepare('SELECT i.id, i.applicant_name AS name, i.student_id AS studentId, i.created_at AS createdAt, i.device_hash IS NOT NULL AS deviceBound, s.id AS submissionId FROM interview_identities i LEFT JOIN interview_submissions s ON s.identity_id = i.id WHERE i.form_version = ? ORDER BY i.created_at DESC, i.id DESC LIMIT 30 OFFSET ?').bind(FORM_VERSION,offset).all(),
+    db.prepare('SELECT i.id, i.applicant_name AS name, i.student_id AS studentId, i.created_at AS createdAt, i.device_hash IS NOT NULL AS deviceBound, i.recovery_code_hash IS NOT NULL AS recoveryPending, i.recovery_expires_at AS recoveryExpiresAt, s.id AS submissionId FROM interview_identities i LEFT JOIN interview_submissions s ON s.identity_id = i.id WHERE i.form_version = ? ORDER BY i.created_at DESC, i.id DESC LIMIT 30 OFFSET ?').bind(FORM_VERSION,offset).all(),
    ]);
    return json({identities:list.results,total:count?.total??0,page,pageSize:30});
   }
@@ -239,14 +259,18 @@ export async function interviewAPI(request:Request,env:InterviewEnv):Promise<Res
   if(release&&UUID.test(release[1])&&request.method==='POST'){
    const data=await body(request,env),reason=text(data.reason,'解除绑定原因',500),identity=await db.prepare('SELECT * FROM interview_identities WHERE id = ?').bind(release[1]).first<Identity>();
    if(!identity||identity.form_version!==FORM_VERSION)throw new RequestError('没有找到可恢复的笔试身份。',404);
-   if(identity.device_hash===null)throw new RequestError('设备绑定已经解除，可让本人重新填写原姓名和学号。',409);
-   const at=new Date().toISOString();
+   const now=Date.now(),at=new Date(now).toISOString(),recoveryExpiresAt=new Date(now+RECOVERY_TTL_MS).toISOString();
+   const recoveryCode=newRecoveryCode(),recoveryCodeHash=await hash(normalizeRecoveryCode(recoveryCode)!);
+   const condition=identity.device_hash!==null
+    ?'id = ? AND device_hash = ?'
+    :'id = ? AND device_hash IS NULL AND COALESCE(recovery_code_hash, \'\') = ?';
+   const matchValue=identity.device_hash!==null?identity.device_hash:(identity.recovery_code_hash??'');
    const result=await db.batch([
-    db.prepare('INSERT INTO interview_audit_events (id, identity_id, invitation_id, action, actor_user_id, actor_email, details_json, created_at) SELECT ?, id, invitation_id, ?, ?, ?, ?, ? FROM interview_identities WHERE id = ? AND device_hash = ?').bind(crypto.randomUUID(),'device_released',actor.id,actor.email,JSON.stringify({reason}),at,identity.id,identity.device_hash),
-    db.prepare('UPDATE interview_identities SET device_hash = NULL WHERE id = ? AND device_hash = ?').bind(identity.id,identity.device_hash),
+    db.prepare('INSERT INTO interview_audit_events (id, identity_id, invitation_id, action, actor_user_id, actor_email, details_json, created_at) SELECT ?, id, invitation_id, ?, ?, ?, ?, ? FROM interview_identities WHERE '+condition).bind(crypto.randomUUID(),'device_released',actor.id,actor.email,JSON.stringify({reason,recoveryExpiresAt}),at,identity.id,matchValue),
+    db.prepare('UPDATE interview_identities SET device_hash = NULL, recovery_code_hash = ?, recovery_expires_at = ? WHERE '+condition).bind(recoveryCodeHash,recoveryExpiresAt,identity.id,matchValue),
    ]);
    if(result[1].meta.changes!==1)throw new RequestError('设备绑定状态已变化，请刷新后重试。',409);
-   return json({released:true});
+   return json({released:true,recoveryCode,recoveryExpiresAt});
   }
   if(path==='/api/interview/submissions'&&request.method==='GET'){
    const [stats,list]=await Promise.all([

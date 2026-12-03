@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { projects } from './data';
 import s from './QuickJumpModal.module.css';
 
@@ -21,14 +21,64 @@ const QUICK_JUMP_ITEMS = [
   })),
 ];
 
+function collectFocusable(container: HTMLElement): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => el.getClientRects().length > 0);
+}
+
 export default function QuickJumpModal({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const closeAndRestoreFocus = useCallback(() => {
+    const returnTarget = previousFocusRef.current;
+    onClose();
+    if (returnTarget && returnTarget.isConnected) {
+      setTimeout(() => returnTarget.focus(), 0);
+    }
+  }, [onClose]);
 
   useEffect(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement;
+    }
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeAndRestoreFocus();
+        return;
+      }
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      const focusable = collectFocusable(panelRef.current);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const inside = Boolean(active && panelRef.current.contains(active));
+      if (event.shiftKey) {
+        if (!inside || active === first) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!inside || active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [closeAndRestoreFocus]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -57,10 +107,10 @@ export default function QuickJumpModal({ onClose }: { onClose: () => void }) {
       aria-modal="true"
       aria-label="SNN 快速跳转"
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) closeAndRestoreFocus();
       }}
     >
-      <div className={s.panel}>
+      <div className={s.panel} ref={panelRef}>
         <div className={s.searchRow}>
           <span className={s.prompt}>&gt;_</span>
           <input
@@ -86,7 +136,7 @@ export default function QuickJumpModal({ onClose }: { onClose: () => void }) {
             }}
             placeholder="输入实验、课程、AI 或项目名..."
           />
-          <button type="button" className={s.esc} onClick={onClose}>
+          <button type="button" className={s.esc} onClick={closeAndRestoreFocus}>
             ESC
           </button>
         </div>

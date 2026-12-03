@@ -593,3 +593,74 @@ test("downstream disconnect aborts the active model request", async () => {
     { streamIdleTimeoutMs: 100 },
   );
 });
+
+test("status verifies configured model presence in upstream /models list", async () => {
+  for (const payload of [{ data: [] }, { data: [{ id: "other-model" }] }, { data: "invalid" }]) {
+    await withNode(
+      async () => new Response(JSON.stringify(payload)),
+      async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/api/ai/status`);
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.online, false);
+        assert.equal(body.status, "offline");
+        assert.equal(body.model, null);
+      },
+    );
+  }
+});
+
+test("timeouts cover slow response body reads after fast headers for status, search, and non-streaming chat", async () => {
+  function fastHeadersHangingBody() {
+    const neverEnding = new ReadableStream({ start() {} });
+    return new Response(neverEnding, { status: 200, headers: { "content-type": "application/json" } });
+  }
+
+  // 1. /api/ai/status body hang -> offline quickly
+  await withNode(
+    async () => fastHeadersHangingBody(),
+    async (baseUrl) => {
+      const started = Date.now();
+      const res = await fetch(`${baseUrl}/api/ai/status`);
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).online, false);
+      assert.ok(Date.now() - started < 500, "status body hang must time out promptly");
+    },
+    { statusTimeoutMs: 20 },
+  );
+
+  // 2. Non-streaming /api/ai/chat body hang -> 504 quickly
+  await withNode(
+    async () => fastHeadersHangingBody(),
+    async (baseUrl) => {
+      const started = Date.now();
+      const res = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
+      });
+      assert.equal(res.status, 504);
+      assert.ok(Date.now() - started < 500, "chat body hang must time out promptly");
+    },
+    { chatConnectTimeoutMs: 20 },
+  );
+
+  // 3. SearXNG web search body hang -> 504 quickly
+  await withNode(
+    async (url) => {
+      if (url.includes("/search")) return fastHeadersHangingBody();
+      return new Response(JSON.stringify({ choices: [{ message: { content: "should not reach" } }] }));
+    },
+    async (baseUrl) => {
+      const started = Date.now();
+      const res = await fetch(`${baseUrl}/api/ai/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "search" }], webSearch: true }),
+      });
+      assert.equal(res.status, 504);
+      assert.ok(Date.now() - started < 500, "search body hang must time out promptly");
+    },
+    { webSearch: { baseUrl: "http://127.0.0.1:8080", results: 3, timeoutMs: 20 } },
+  );
+});

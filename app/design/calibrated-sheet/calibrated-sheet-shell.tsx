@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import CalibratedNav, { type PrototypeView, type VisitorMode } from './calibrated-nav';
 import HeroPoster from './hero-poster';
-import LiveWorksSections from './live-works-sections';
+import LiveWorksSections, { CalibratedFooter } from './live-works-sections';
 import InnerLessonPreview from './inner-lesson-preview';
 import s from './calibrated-sheet.module.css';
 
@@ -21,8 +21,11 @@ export default function CalibratedSheetShell() {
       />
       {view === 'home' ? (
         <>
-          <HeroPoster />
-          <LiveWorksSections footerSubtitle="SMART NEURAL NETWORK / 坐标实验台原型" />
+          <main>
+            <HeroPoster />
+            <LiveWorksSections includeFooter={false} />
+          </main>
+          <CalibratedFooter footerSubtitle="SMART NEURAL NETWORK / 坐标实验台原型" />
         </>
       ) : (
         <InnerLessonPreview onBackHome={() => setView('home')} />

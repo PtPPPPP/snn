@@ -10,6 +10,7 @@
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vite",
     "build": "npm run build:production",
     "build:production": "bash scripts/build-verified.sh",
+    "build:cloudflare": "node scripts/build-cloudflare-production.mjs",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "gen:og": "python scripts/gen-og.py",
     "ai:node": "npm --prefix ai-node run start",
@@ -30,7 +31,7 @@
     "test:workspace-agent-nl-real-model": "node --test tests/workspace-agent-nl-real-model.test.mjs",
     "test:real-model-acceptance": "node --test tests/workspace-edit-real-model.test.mjs tests/workspace-agent-nl-real-model.test.mjs",
     "preflight:production": "npm run test:production-artifact && node scripts/check-production-readiness.mjs",
-    "deploy:production": "npm run build:production && npm run test:production-artifact && wrangler deploy --config dist/server/wrangler.json",
+    "deploy:production": "npm run build:cloudflare && node scripts/check-production-artifact.mjs --target=cloudflare && wrangler deploy --config dist/server/wrangler.json",
     "verify": "npm run lint && npm run test:neural-foundations && npm run test:rocket && npm run test:news && npm run test:ai-state && npm run test:ai-node && npm run test:ai-gateway && npm run build && npm run test:artifact && npm run test:production-artifact && npm run test:production-readiness && npm run test:rendered-html",
     "test": "npm run verify",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .preview"

@@ -36,6 +36,13 @@
       "when": 1791451658655,
       "tag": "0004_student_results_and_timing",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796200000000,
+      "tag": "0005_device_recovery_token",
+      "breakpoints": true
     }
   ]
 }

@@ -144,9 +144,9 @@ export async function listWorkspaceFiles(root) {
 function projectListEntry(entry) {
   if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
   if (typeof entry.fileId !== "string" || !FILE_ID_PATTERN.test(entry.fileId)) return null;
-  const originalName = typeof entry.originalName === "string" ? basename(entry.originalName).slice(0, 200) : "";
+  const originalName = typeof entry.originalName === "string" ? basename(entry.originalName).normalize("NFC").slice(0, 200) : "";
   if (originalName === "") return null;
-  const virtualPath = typeof entry.virtualPath === "string" && entry.virtualPath.length > 0 ? entry.virtualPath : originalName;
+  const virtualPath = typeof entry.virtualPath === "string" && entry.virtualPath.length > 0 ? entry.virtualPath.normalize("NFC") : originalName;
   const size = Number.isSafeInteger(entry.size) && entry.size >= 0 ? entry.size : 0;
   const updatedAt = Number.isSafeInteger(entry.updatedAt) && entry.updatedAt >= 0 ? entry.updatedAt : 0;
   const contentType = typeof entry.contentType === "string" && entry.contentType.length > 0 ? entry.contentType : "application/octet-stream";

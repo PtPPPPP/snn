@@ -169,18 +169,54 @@ test('concurrent graders cannot overwrite newer grades or append a false audit e
  const row=s.db.sqlite.prepare('SELECT review_revision,total_score FROM interview_submissions').get();assert.equal(row.review_revision,1);assert.equal(row.total_score,null);
  assert.equal(s.db.sqlite.prepare("SELECT COUNT(*) AS n FROM interview_audit_events WHERE action = 'grade_saved'").get().n,1);
 });
-test('authorized device recovery requires no code and preserves original identity and submitted sheet',async t=>{
+test('authorized device recovery issues a short-lived one-time code, invalidates old device, resists races/expiry, and preserves original identity and submitted sheet',async t=>{
  const s=setup(t),bound=await submitted(s),id=bound.id,path='/api/interview/identities/'+id+'/release-device';
  assert.equal((await s.request(path,{method:'POST',data:{reason:'test'}})).status,401);
  assert.equal((await s.request(path,{actor:admin,method:'POST',data:{reason:''}})).status,400);
- const released=await s.request(path,{actor:admin,method:'POST',data:{reason:'已核实本人，浏览器被清空'}});assert.equal(released.status,200);assert.equal(released.data.accessCode,undefined);
+ const released=await s.request(path,{actor:admin,method:'POST',data:{reason:'已核实本人，浏览器被清空'}});
+ assert.equal(released.status,200);assert.equal(released.data.accessCode,undefined);
+ assert.match(released.data.recoveryCode,/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}(?:-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}){2}$/);
+ assert.ok(Date.parse(released.data.recoveryExpiresAt)>Date.now());
+
+ // Old device is immediately invalidated for session, result, and submissions
  const oldSession=await s.request('/api/interview/session',{cookie:bound.cookie});assert.equal(oldSession.data.identity,null);
- const fresh=await s.request('/api/interview/session');
- assert.equal((await s.request('/api/interview/identity',{cookie:fresh.cookie,method:'POST',data:{...applicant,name:'不匹配'}})).status,409);
- const rebound=await s.request('/api/interview/identity',{cookie:fresh.cookie,method:'POST',data:{name:applicant.name,studentId:applicant.studentId}});
- assert.equal(rebound.status,200);assert.equal(rebound.data.identity.id,id);assert.equal(rebound.data.identity.department,applicant.department);assert.ok(rebound.data.receipt);assert.equal(s.count('interview_submissions'),1);
+ assert.equal((await s.request('/api/interview/result',{cookie:bound.cookie})).status,428);
  assert.equal((await s.request('/api/interview/submissions',{cookie:bound.cookie,method:'POST',data:answers(id)})).status,428);
- const detail=await s.request('/api/interview/submissions/'+id,{actor:admin});assert.ok(detail.data.submission.history.some(event=>event.action==='device_released'));
+
+ // Unapproved new device without or with wrong recovery code cannot claim the released identity
+ const attacker=await s.request('/api/interview/session');
+ const noCode=await s.request('/api/interview/identity',{cookie:attacker.cookie,method:'POST',data:{name:applicant.name,studentId:applicant.studentId}});
+ assert.equal(noCode.status,403);assert.equal(noCode.data.code,'RECOVERY_CODE_REQUIRED');
+ const wrongCode=await s.request('/api/interview/identity',{cookie:attacker.cookie,method:'POST',data:{name:applicant.name,studentId:applicant.studentId,recoveryCode:'AAAA-BBBB-CCCC'}});
+ assert.equal(wrongCode.status,403);assert.equal(wrongCode.data.code,'RECOVERY_CODE_INVALID');
+
+ // Concurrent claim with the valid recovery code lets exactly one device bind and invalidates reuse
+ const freshA=await s.request('/api/interview/session'),freshB=await s.request('/api/interview/session');
+ assert.equal((await s.request('/api/interview/identity',{cookie:freshA.cookie,method:'POST',data:{...applicant,name:'不匹配',recoveryCode:released.data.recoveryCode}})).status,409);
+ const claims=await Promise.all([freshA,freshB].map(sess=>s.request('/api/interview/identity',{cookie:sess.cookie,method:'POST',data:{name:applicant.name,studentId:applicant.studentId,recoveryCode:released.data.recoveryCode}})));
+ assert.deepEqual(claims.map(c=>c.status).sort(),[200,409]);
+ const winner=claims.find(c=>c.status===200);
+ assert.equal(winner.data.identity.id,id);assert.equal(winner.data.identity.department,applicant.department);assert.ok(winner.data.receipt);assert.equal(s.count('interview_submissions'),1);
+
+ // Re-using the consumed recovery code on a third device fails
+ const third=await s.request('/api/interview/session');
+ assert.equal((await s.request('/api/interview/identity',{cookie:third.cookie,method:'POST',data:{name:applicant.name,studentId:applicant.studentId,recoveryCode:released.data.recoveryCode}})).status,409);
+
+ // Expired recovery code is rejected, and reviewer can re-issue cleanly while preserving audit history
+ const releasedAgain=await s.request(path,{actor:admin,method:'POST',data:{reason:'再次核实换设备'}});
+ assert.equal(releasedAgain.status,200);
+ s.db.sqlite.prepare('UPDATE interview_identities SET recovery_expires_at = ? WHERE id = ?').run(new Date(Date.now()-1000).toISOString(),id);
+ const fourth=await s.request('/api/interview/session');
+ const expiredRes=await s.request('/api/interview/identity',{cookie:fourth.cookie,method:'POST',data:{name:applicant.name,studentId:applicant.studentId,recoveryCode:releasedAgain.data.recoveryCode}});
+ assert.equal(expiredRes.status,403);assert.equal(expiredRes.data.code,'RECOVERY_CODE_EXPIRED');
+
+ const detail=await s.request('/api/interview/submissions/'+id,{actor:admin});
+ assert.ok(detail.data.submission.history.some(event=>event.action==='device_released'));
+ assert.ok(detail.data.submission.history.some(event=>event.action==='device_rebound'));
+ // Plaintext recovery code is never stored in database or audit logs
+ const auditText=JSON.stringify(s.db.sqlite.prepare('SELECT details_json FROM interview_audit_events').all());
+ assert.equal(auditText.includes(released.data.recoveryCode),false);
+ assert.equal(auditText.includes(releasedAgain.data.recoveryCode),false);
 });
 test('existing code-linked identities continue without codes or expiry while explicit suspensions remain',async t=>{
  const s=setup(t),bound=await submitted(s),legacyId=crypto.randomUUID();

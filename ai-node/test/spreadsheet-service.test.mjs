@@ -224,3 +224,15 @@ test("spreadsheet protects array formula follower cells without explicit formula
   await assert.rejects(env.spreadsheets.updateCells({ ...args, expectedVersion: before.version, edits: [{ cell: "C4", value: 99 }] }), { code: "AGENT_SPREADSHEET_FORMULA_PROTECTED" });
   assert.deepEqual((await env.files.readFile(args)).bytes, bytes);
 });
+
+test("spreadsheet saves twice consecutively in the same workspace without lock deadlock", async (t) => {
+  const env = await createEnvironment();
+  t.after(() => rm(env.root, { recursive: true, force: true }));
+  const args = { workspaceId: env.workspace.id, fileId: env.upload.fileId, sheet: "人员信息" };
+  const s0 = await env.spreadsheets.inspect(args);
+  const s1 = await env.spreadsheets.updateCells({ ...args, expectedVersion: s0.version, edits: [{ cell: "B2", value: "已核验1" }] });
+  const s2 = await env.spreadsheets.updateCells({ ...args, expectedVersion: s1.newVersion, edits: [{ cell: "B2", value: "已核验2" }] });
+  const after = await env.spreadsheets.inspect(args);
+  assert.equal(after.version, s2.newVersion);
+  assert.equal(after.cells.find((c) => c.cell === "B2")?.value, "已核验2");
+});
