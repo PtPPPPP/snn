@@ -2,20 +2,21 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { loadConfig } from "./config.mjs";
 import { createAiNodeServer } from "./server.mjs";
-import { AgentRuntimeManager } from "./agent/runtime-manager.mjs";
+import {
+  AgentRuntimeManager,
+  AgentRuntimeReadiness,
+  WorkspaceRuntimeRegistry,
+  createConfiguredAgentRuntime,
+} from "./agent/runtime.mjs";
 import { AgentSessionController } from "./agent/session-controller.mjs";
-import { BUILT_IN_TOOL_METADATA } from "./agent/built-in-tools.mjs";
-import { createConfiguredAgentRuntime } from "./agent/runtime-factory.mjs";
+import { BUILT_IN_TOOL_METADATA, createDefaultCapabilityResolver } from "./agent/tools.mjs";
 import { createAgentInternalServer } from "./agent/internal-server.mjs";
 import { WorkspaceManager } from "./agent/workspace/workspace-manager.mjs";
-import { createDefaultCapabilityResolver } from "./agent/capabilities/built-ins.mjs";
 import { SessionMetadataStore } from "./agent/session-metadata-store.mjs";
 import { FileIngestionService } from "./agent/workspace/file-ingestion-service.mjs";
 import { FILE_LIMITS } from "./agent/documents/file-limits.mjs";
 import { ChunkedUploadService } from "./agent/workspace/chunked-upload-service.mjs";
 import { AttachmentContextResolver } from "./agent/attachments/attachment-context-resolver.mjs";
-import { WorkspaceRuntimeRegistry } from "./agent/workspace-runtime-registry.mjs";
-import { AgentRuntimeReadiness } from "./agent/runtime-readiness.mjs";
 import { PublicAgentOwnershipStore } from "./agent/public/ownership-store.mjs";
 import { createPublicAgentBff } from "./agent/public/bff.mjs";
 

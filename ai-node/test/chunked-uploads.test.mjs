@@ -8,18 +8,16 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAiNodeServer } from "../src/server.mjs";
-import { AgentRuntimeManager } from "../src/agent/runtime-manager.mjs";
+import { AgentRuntimeManager, WorkspaceRuntimeRegistry } from "../src/agent/runtime.mjs";
 import { AgentSessionController } from "../src/agent/session-controller.mjs";
-import { BUILT_IN_TOOL_METADATA } from "../src/agent/built-in-tools.mjs";
+import { BUILT_IN_TOOL_METADATA, createDefaultCapabilityResolver } from "../src/agent/tools.mjs";
 import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
 import { FileIngestionService } from "../src/agent/workspace/file-ingestion-service.mjs";
 import { ChunkedUploadService } from "../src/agent/workspace/chunked-upload-service.mjs";
 import { SessionMetadataStore } from "../src/agent/session-metadata-store.mjs";
 import { AttachmentContextResolver } from "../src/agent/attachments/attachment-context-resolver.mjs";
-import { WorkspaceRuntimeRegistry } from "../src/agent/workspace-runtime-registry.mjs";
 import { PublicAgentOwnershipStore } from "../src/agent/public/ownership-store.mjs";
 import { createPublicAgentBff } from "../src/agent/public/bff.mjs";
-import { createDefaultCapabilityResolver } from "../src/agent/capabilities/built-ins.mjs";
 
 const ORIGIN = "https://snnai.cn";
 

@@ -3,11 +3,11 @@ import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WorkspaceRuntimeRegistry } from "../src/agent/workspace-runtime-registry.mjs";
+import { AgentRuntimeReadiness, WorkspaceRuntimeRegistry } from "../src/agent/runtime.mjs";
 import { AgentSessionController } from "../src/agent/session-controller.mjs";
 import { SessionMetadataStore } from "../src/agent/session-metadata-store.mjs";
 import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
-import { createDefaultCapabilityResolver } from "../src/agent/capabilities/built-ins.mjs";
+import { createDefaultCapabilityResolver } from "../src/agent/tools.mjs";
 
 test("workspace runtime registry single-flights per workspace and isolates keys", async () => {
   const created = [];
@@ -115,4 +115,89 @@ test("sessions route to their bound workspace manager and cancel through its own
   assert.deepEqual(managerB.calls.find(([kind]) => kind === "abort"), ["abort", { sessionId: b1.sessionId, runId: run.runId }]);
   assert.equal(controller.activeRunId(a1.sessionId), undefined);
   assert.equal(controller.activeRunId(a2.sessionId), undefined);
+});
+
+test("runtime readiness lifecycle, fail-closed toolsReady, and verification records", async () => {
+  const disabled = new AgentRuntimeReadiness({ configured: false });
+  assert.deepEqual(disabled.snapshot(), {
+    configured: false,
+    state: "disabled",
+    runtimeReady: false,
+    toolsReady: false,
+    toolsReadyReason: "agent not configured",
+    modelToolCallingVerified: "unknown",
+    modelToolCalling: null,
+  });
+  await disabled.warm();
+
+  let state = "STOPPED";
+  let resolveStartup;
+  const readiness = new AgentRuntimeReadiness({
+    configured: true,
+    runtimeState: () => state,
+    ensureRuntime: () => new Promise((resolve) => { resolveStartup = () => { state = "READY"; resolve(); }; }),
+  });
+  assert.equal(readiness.snapshot().state, "pending");
+  const warm = readiness.warm();
+  assert.equal(readiness.snapshot().state, "starting");
+  await Promise.resolve();
+  resolveStartup();
+  await warm;
+  assert.deepEqual(readiness.snapshot(), {
+    configured: true,
+    state: "ready",
+    runtimeReady: true,
+    toolsReady: "unknown",
+    toolsReadyReason: "no capability resolver wired",
+    modelToolCallingVerified: "unknown",
+    modelToolCalling: null,
+  });
+
+  // Startup & runtime failure fail-closed
+  let failState = "STOPPED";
+  const startupFailure = new AgentRuntimeReadiness({
+    configured: true,
+    runtimeState: () => failState,
+    ensureRuntime: async () => { throw Object.assign(new Error("startup failed"), { code: "DSH_START_FAILED" }); },
+  });
+  await assert.rejects(startupFailure.warm(), /startup failed/);
+  assert.equal(startupFailure.snapshot().state, "failed");
+
+  failState = "READY";
+  const runtimeFailure = new AgentRuntimeReadiness({ configured: true, runtimeState: () => failState, ensureRuntime: async () => {} });
+  assert.equal(runtimeFailure.snapshot().toolsReady, "unknown");
+  failState = "FAILED";
+  assert.equal(runtimeFailure.snapshot().runtimeReady, false);
+  assert.equal(runtimeFailure.snapshot().state, "failed");
+  assert.equal(runtimeFailure.snapshot().toolsReady, false);
+  assert.equal(runtimeFailure.snapshot().toolsReadyReason, "runtime failed to start");
+
+  // toolsReady true when READY and capability resolves, false with resolver error code on failure
+  const readyTools = new AgentRuntimeReadiness({
+    configured: true,
+    runtimeState: () => "READY",
+    ensureRuntime: async () => {},
+    resolveTools: () => ["read", "edit", "workspace.list", "workspace.word.patch"],
+  });
+  assert.equal(readyTools.snapshot().toolsReady, true);
+  assert.match(readyTools.snapshot().toolsReadyReason, /4 public tools available/);
+
+  const badTools = new AgentRuntimeReadiness({
+    configured: true,
+    runtimeState: () => "READY",
+    ensureRuntime: async () => {},
+    resolveTools: () => { throw Object.assign(new Error("Skill capability is unavailable"), { code: "SNN_SKILL_CAPABILITY_UNAVAILABLE" }); },
+  });
+  assert.equal(badTools.snapshot().toolsReady, false);
+  assert.equal(badTools.snapshot().toolsReadyReason, "SNN_SKILL_CAPABILITY_UNAVAILABLE");
+
+  // modelToolCallingVerified
+  assert.equal(readyTools.snapshot().modelToolCallingVerified, "unknown");
+  assert.equal(readyTools.snapshot().modelToolCalling, null);
+  assert.throws(() => readyTools.recordToolCallVerification({ model: "", tool: "read" }), /model is required/);
+  assert.throws(() => readyTools.recordToolCallVerification({ model: "qwen", tool: "" }), /tool is required/);
+  const verified = readyTools.recordToolCallVerification({ model: "Qwen3.8-27B", tool: "workspace.list", at: "2026-09-14T00:00:00.000Z" });
+  assert.equal(verified.modelToolCallingVerified, "verified");
+  assert.deepEqual(verified.modelToolCalling, { lastVerifiedAt: "2026-09-14T00:00:00.000Z", model: "Qwen3.8-27B", tool: "workspace.list" });
+  assert.deepEqual(Object.keys(verified.modelToolCalling).sort(), ["lastVerifiedAt", "model", "tool"]);
 });

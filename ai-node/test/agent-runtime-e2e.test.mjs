@@ -183,7 +183,7 @@ async function bootSnnRuntime({ mockLlm, workspace, sessionsRoot, label }) {
   ].join("\n"), "utf8");
 
   const { DshClient } = await import("../src/agent/dsh-client.mjs");
-  const { DshRuntimeAdapter } = await import("../src/agent/runtime-adapter.mjs");
+  const { DshRuntimeAdapter } = await import("../src/agent/runtime.mjs");
   const diagnostics = [];
   const client = new DshClient({
     createHarness: (options) => new official.DeepSeekHarness(options),

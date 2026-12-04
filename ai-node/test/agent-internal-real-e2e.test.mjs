@@ -11,19 +11,19 @@ import { loadWorkbook, workbookToBytes } from "@office-kit/xlsx/io";
 import { fromBuffer } from "@office-kit/xlsx/node";
 import { createWorkbook, addWorksheet } from "@office-kit/xlsx/workbook";
 import { setCell } from "@office-kit/xlsx/worksheet";
-import { AgentRuntimeManager } from "../src/agent/runtime-manager.mjs";
+import { AgentRuntimeManager, WorkspaceRuntimeRegistry, createConfiguredAgentRuntime } from "../src/agent/runtime.mjs";
 import { AgentSessionController } from "../src/agent/session-controller.mjs";
-import { BUILT_IN_TOOL_METADATA } from "../src/agent/built-in-tools.mjs";
+import {
+  BUILT_IN_TOOL_METADATA,
+  CapabilityResolver,
+  SkillRegistry,
+  ToolRegistry,
+  createDefaultCapabilityResolver,
+} from "../src/agent/tools.mjs";
 import { createAgentInternalServer } from "../src/agent/internal-server.mjs";
-import { createConfiguredAgentRuntime } from "../src/agent/runtime-factory.mjs";
 import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
-import { createDefaultCapabilityResolver } from "../src/agent/capabilities/built-ins.mjs";
 import { SessionMetadataStore } from "../src/agent/session-metadata-store.mjs";
-import { ToolRegistry } from "../src/agent/capabilities/tool-registry.mjs";
-import { SkillRegistry } from "../src/agent/skills/skill-registry.mjs";
-import { CapabilityResolver } from "../src/agent/capabilities/capability-resolver.mjs";
 import { FileIngestionService } from "../src/agent/workspace/file-ingestion-service.mjs";
-import { WorkspaceRuntimeRegistry } from "../src/agent/workspace-runtime-registry.mjs";
 import { AttachmentContextResolver } from "../src/agent/attachments/attachment-context-resolver.mjs";
 import { buildTestPdf, buildTestDocx, docxDocumentXml, buildTestXlsx } from "./helpers/document-fixtures.mjs";
 

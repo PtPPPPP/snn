@@ -10,19 +10,20 @@ import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { startBuiltWorker } from "../../scripts/built-worker.mjs";
-import { AgentRuntimeManager } from "../../ai-node/src/agent/runtime-manager.mjs";
+import {
+  AgentRuntimeManager,
+  AgentRuntimeReadiness,
+  WorkspaceRuntimeRegistry,
+  createConfiguredAgentRuntime,
+} from "../../ai-node/src/agent/runtime.mjs";
 import { AgentSessionController } from "../../ai-node/src/agent/session-controller.mjs";
-import { BUILT_IN_TOOL_METADATA } from "../../ai-node/src/agent/built-in-tools.mjs";
+import { BUILT_IN_TOOL_METADATA, createDefaultCapabilityResolver } from "../../ai-node/src/agent/tools.mjs";
 import { createAiNodeServer } from "../../ai-node/src/server.mjs";
-import { createConfiguredAgentRuntime } from "../../ai-node/src/agent/runtime-factory.mjs";
 import { WorkspaceManager } from "../../ai-node/src/agent/workspace/workspace-manager.mjs";
-import { createDefaultCapabilityResolver } from "../../ai-node/src/agent/capabilities/built-ins.mjs";
 import { SessionMetadataStore } from "../../ai-node/src/agent/session-metadata-store.mjs";
 import { FileIngestionService } from "../../ai-node/src/agent/workspace/file-ingestion-service.mjs";
 import { ChunkedUploadService } from "../../ai-node/src/agent/workspace/chunked-upload-service.mjs";
 import { AttachmentContextResolver } from "../../ai-node/src/agent/attachments/attachment-context-resolver.mjs";
-import { WorkspaceRuntimeRegistry } from "../../ai-node/src/agent/workspace-runtime-registry.mjs";
-import { AgentRuntimeReadiness } from "../../ai-node/src/agent/runtime-readiness.mjs";
 import { PublicAgentOwnershipStore } from "../../ai-node/src/agent/public/ownership-store.mjs";
 import { createPublicAgentBff } from "../../ai-node/src/agent/public/bff.mjs";
 

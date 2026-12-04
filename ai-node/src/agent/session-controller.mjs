@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createDshToolPolicy } from "./tool-policy.mjs";
+import { createDshToolPolicy } from "./tools.mjs";
 import { buildAttachmentContext, normalizeAttachmentRequest } from "./attachments/attachment-context-resolver.mjs";
 
 const SESSION_ID_PATTERN = /^snn-agent-[a-z0-9-]{8,80}$/;

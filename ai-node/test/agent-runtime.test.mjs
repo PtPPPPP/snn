@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DshClient } from "../src/agent/dsh-client.mjs";
-import { DshRuntimeAdapter } from "../src/agent/runtime-adapter.mjs";
-import { AgentRuntimeManager } from "../src/agent/runtime-manager.mjs";
+import { AgentRuntimeManager, DshRuntimeAdapter } from "../src/agent/runtime.mjs";
 import { AgentSessionController } from "../src/agent/session-controller.mjs";
 
 function deferred() {
@@ -540,7 +539,7 @@ test("session controller enforces per-turn server toolPolicy across edit/read/ed
   const { join } = await import("node:path");
   const { WorkspaceManager } = await import("../src/agent/workspace/workspace-manager.mjs");
   const { SessionMetadataStore } = await import("../src/agent/session-metadata-store.mjs");
-  const { createDefaultCapabilityResolver } = await import("../src/agent/capabilities/built-ins.mjs");
+  const { createDefaultCapabilityResolver } = await import("../src/agent/tools.mjs");
 
   const root = await mkdtemp(join(tmpdir(), "snn-policy-ws-"));
   const metaRoot = await mkdtemp(join(tmpdir(), "snn-policy-meta-"));

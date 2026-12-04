@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadConfig } from "../src/config.mjs";
-import { AgentRuntimeManager } from "../src/agent/runtime-manager.mjs";
+import { AgentRuntimeManager } from "../src/agent/runtime.mjs";
 import { AgentSessionController } from "../src/agent/session-controller.mjs";
-import { BUILT_IN_TOOL_METADATA } from "../src/agent/built-in-tools.mjs";
+import { BUILT_IN_TOOL_METADATA } from "../src/agent/tools.mjs";
 import { createAgentInternalServer } from "../src/agent/internal-server.mjs";
 
 function deferred() {

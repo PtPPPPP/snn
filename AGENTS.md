@@ -805,6 +805,25 @@ Only implement future systems when explicitly requested.
 
 ---
 
+## 18a. Anti-Over-Engineering and Trust-Boundary Discipline
+
+1. **No speculative abstractions ("for future extension")**:
+   - Only create `Factory / Manager / Registry / Resolver / Bridge / Controller / Adapter` classes or standalone wrapper files when **≥ 2 real, active implementations** exist for the same concept.
+   - When there is only one implementation, use plain functions and flat modules; do not write thin pass-through files that only rename fields or forward calls.
+
+2. **Enforce defensive validation once at the trust boundary**:
+   - Perform auth, rate-limiting, path traversal checks, size quotas, and capability prohibitions (such as **NO-SHELL**) once at the outer trust boundary (Gateway / BFF / actual IO entry).
+   - Downstream internal functions trust boundary-validated inputs; do not repeat identical validation, mirror DTOs, or re-wrap error objects across every internal hop.
+
+3. **Ask before hand-writing heavy infrastructure (>150 lines)**:
+   - If bypassing a constraint (e.g., lack of sandbox) requires hand-writing >150 lines of custom format/binary/XML parsing, repair logic, or a bespoke defense engine, stop and offer three trade-offs first: (a) narrow/cut the requirement, (b) use a mature library, or (c) run standard tools inside an isolated sandbox.
+
+4. **Prefer deletion and flat modules over glue proliferation**:
+   - When fixing bugs or adding capabilities, edit existing flat modules rather than adding new wrapper layers. If a simple feature touches >3 glue files, consolidate the redundant layers first.
+   - Test external behavior contracts, security redlines, and real failure paths rather than 1-to-1 mirrored whitebox tests for internal pass-through glue.
+
+---
+
 # 19. Dependency Policy
 
 Avoid unnecessary dependencies.
@@ -1113,3 +1132,23 @@ The objective is:
 > build an SNN-native AI and project collaboration platform, using DeepSeek Harness as one of its core runtime technologies.
 
 All significant architectural decisions should move the repository toward that goal without destabilizing the product that already works.
+
+---
+
+## 反过度设计与反过度防御规则
+
+1. **禁止“为未来扩展”提前造抽象**：
+   - 只有同一个概念存在 ≥ 2 个当前真实使用的实现时，才允许创建 `Factory / Manager / Registry / Resolver / Bridge / Controller / Adapter` 类或独立文件。
+   - 只有一个实现时，直接写普通函数和扁平模块；禁止只做透传、重命名字段或二次封装的薄文件。
+
+2. **防御校验只在唯一的信任边界做一次**：
+   - 鉴权、限流、路径防穿越、大小配额、禁用危险能力（如 NO-SHELL）只在最外层入口（Gateway / BFF / 实际 IO 入口）做一次严格校验。
+   - 通过信任边界之后，内部函数彼此信任，禁止每一层都重复校验参数、重复定义镜像 DTO 或层层包裹错误对象。
+
+3. **遇到“手搓重轮子”必须先停下来问我**：
+   - 如果为了绕过某个限制（如无沙箱环境）需要手写超过 150 行的格式解析、二进制/XML 修补或自定义防御引擎，禁止默认开写。
+   - 先给出三个取舍选项由我拍板：① 砍掉或缩小该需求；② 用成熟现成库；③ 用隔离沙箱运行标准工具。
+
+4. **优先删减，克制新建文件**：
+   - 修复 Bug 或增加功能时，优先修改现有模块而不是新增包装层；如果新增一个简单功能需要改动超过 3 个胶水文件，先指出结构冗余并提出合并方案。
+   - 测试优先覆盖“外部行为契约、安全红线和真实失败路径”，不为内部透传胶水写强耦合的镜像单测。
