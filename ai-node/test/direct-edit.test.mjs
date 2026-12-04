@@ -7,14 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAiNodeServer } from "../src/server.mjs";
 import { AgentRuntimeManager, WorkspaceRuntimeRegistry } from "../src/agent/runtime.mjs";
-import { AgentSessionController } from "../src/agent/session-controller.mjs";
+import { AgentSessionController } from "../src/agent/session.mjs";
 import { BUILT_IN_TOOL_METADATA, createDefaultCapabilityResolver } from "../src/agent/tools.mjs";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
-import { FileIngestionService } from "../src/agent/workspace/file-ingestion-service.mjs";
-import { SessionMetadataStore } from "../src/agent/session-metadata-store.mjs";
-import { AttachmentContextResolver } from "../src/agent/attachments/attachment-context-resolver.mjs";
-import { PublicAgentOwnershipStore } from "../src/agent/public/ownership-store.mjs";
-import { createPublicAgentBff } from "../src/agent/public/bff.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
+import { FileIngestionService } from "../src/agent/workspace.mjs";
+import { SessionMetadataStore } from "../src/agent/session.mjs";
+import { AttachmentContextResolver } from "../src/agent/session.mjs";
+import { PublicAgentOwnershipStore } from "../src/agent/bff.mjs";
+import { createPublicAgentBff } from "../src/agent/bff.mjs";
 
 const ORIGIN = "https://snnai.cn";
 

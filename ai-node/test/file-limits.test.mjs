@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { FILE_LIMITS } from "../src/agent/documents/file-limits.mjs";
 import { DEFAULT_DOCUMENT_LIMITS } from "../src/agent/documents/limits.mjs";
-import { PUBLIC_UPLOAD_MAX_BYTES } from "../src/agent/public/bff.mjs";
+import { PUBLIC_UPLOAD_MAX_BYTES } from "../src/agent/bff.mjs";
 
 const MiB = 1024 * 1024;
 const KiB = 1024;

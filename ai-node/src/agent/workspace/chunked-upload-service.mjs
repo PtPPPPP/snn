@@ -1,7 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { normalizeOriginalName } from "./file-ingestion-service.mjs";
+import { normalizeOriginalName } from "../workspace.mjs";
 
 // Must stay aligned with PUBLIC_UPLOAD_MAX_BYTES (bff.mjs), the production
 // FileIngestionService maxUploadBytes (src/index.mjs) and the client mirror

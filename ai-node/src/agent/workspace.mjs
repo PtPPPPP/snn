@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, join, posix } from "node:path";
-import { TEXT_EXTENSIONS } from "../documents/file-access.mjs";
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { ACCESS_MODES, classifyFileAccess, TEXT_EXTENSIONS } from "./documents/file-access.mjs";
+import { readWorkspaceFileEntry } from "./documents/document-extraction-service.mjs";
+import { documentError } from "./documents/limits.mjs";
+
+/** Server-owned ceiling for UTF-8 text reads; shared with the attachment open path. */
+export const MAX_WORKSPACE_TEXT_BYTES = 256 * 1024;
+const MAX_DIRECTORY_ENTRIES = 512;
 
 const MANIFEST = ".snn-workspace-files.json";
 const LOCK_NAME = ".snn-workspace-manifest.lock";
@@ -15,6 +21,74 @@ const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
 const DEFAULT_STALE_LOCK_MS = 30_000;
 const DEFAULT_LEGACY_LOCK_GRACE_MS = 500;
 const DEFAULT_LOCK_RETRY_MS = 10;
+
+/** Server-owned workspace identities and canonical read-only filesystem boundary. */
+export class WorkspaceManager {
+  #workspaces = new Map();
+
+  async register(root, { id = `snn-workspace-${randomUUID()}` } = {}) {
+    const canonicalRoot = await realpath(root);
+    const rootStat = await stat(canonicalRoot);
+    if (!rootStat.isDirectory()) throw new TypeError("Workspace root must be a directory");
+    if (typeof id !== "string" || !/^snn-workspace-[a-z0-9-]{3,80}$/.test(id)) throw new TypeError("Workspace id is invalid");
+    if (this.#workspaces.has(id)) throw new Error("Workspace id already exists");
+    const workspace = Object.freeze({ id, root: canonicalRoot });
+    this.#workspaces.set(workspace.id, workspace);
+    return workspace;
+  }
+
+  get(id) { return this.#workspaces.get(id); }
+
+  resolve(id) {
+    const workspace = this.get(id);
+    if (!workspace) throw Object.assign(new Error("Unknown workspace"), { code: "SNN_WORKSPACE_NOT_FOUND" });
+    return workspace;
+  }
+
+  async resolvePath(workspaceId, requestedPath) {
+    const workspace = this.resolve(workspaceId);
+    if (typeof requestedPath !== "string" || requestedPath.length === 0) throw invalidPath();
+    if (requestedPath.startsWith(".snn-")) throw invalidPath();
+    if (isAbsolute(requestedPath) || win32.isAbsolute(requestedPath) || /^[a-z]:/i.test(requestedPath) || requestedPath.startsWith("\\\\")) throw invalidPath();
+    const candidate = resolve(workspace.root, requestedPath);
+    if (!contains(workspace.root, candidate)) throw invalidPath();
+    const canonical = await realpath(candidate);
+    if (!contains(workspace.root, canonical)) throw invalidPath();
+    return canonical;
+  }
+
+  async readText(workspaceId, requestedPath) {
+    const path = await this.resolvePath(workspaceId, requestedPath);
+    const entry = await lstat(path);
+    if (!entry.isFile()) throw Object.assign(new Error("Workspace path is not a file"), { code: "SNN_WORKSPACE_NOT_FILE" });
+    if (entry.size > MAX_WORKSPACE_TEXT_BYTES) throw Object.assign(new Error("Workspace file exceeds read limit"), { code: "SNN_WORKSPACE_FILE_TOO_LARGE" });
+    const bytes = await readFile(path);
+    if (bytes.includes(0)) throw Object.assign(new Error("Workspace file is binary"), { code: "SNN_WORKSPACE_BINARY_FILE" });
+    return bytes.toString("utf8");
+  }
+
+  async list(workspaceId, requestedPath = ".") {
+    const path = await this.resolvePath(workspaceId, requestedPath);
+    const entries = await readdir(path, { withFileTypes: true });
+    if (entries.length > MAX_DIRECTORY_ENTRIES) throw Object.assign(new Error("Workspace directory exceeds list limit"), { code: "SNN_WORKSPACE_DIRECTORY_TOO_LARGE" });
+    return Object.freeze(entries.map((entry) => Object.freeze({ name: entry.name, type: entry.isDirectory() ? "directory" : entry.isFile() ? "file" : "other" })));
+  }
+
+  delete(workspaceId) {
+    this.#workspaces.delete(workspaceId);
+  }
+
+  get size() { return this.#workspaces.size; }
+}
+
+function contains(root, path) {
+  const relation = relative(root, path);
+  return relation === "" || (!relation.startsWith(`..${sep}`) && relation !== ".." && !isAbsolute(relation));
+}
+
+function invalidPath() {
+  return Object.assign(new Error("Workspace path is outside the allowed boundary"), { code: "SNN_WORKSPACE_PATH_DENIED" });
+}
 
 /** Trusted server ingestion path. It is deliberately not an Agent tool. */
 export class FileIngestionService {
@@ -96,11 +170,6 @@ export class FileIngestionService {
     return { file: publicFile(file), bytes };
   }
 
-  /**
-   * Atomically replaces a manifest-managed binary file while keeping its
-   * server-assigned file id and virtual path. This is intentionally a
-   * server-owned primitive; generic DSH filesystem tools remain text-only.
-   */
   async replaceFileBytes({ workspaceId, fileId, expectedVersion, bytes }) {
     if (!FILE_ID.test(fileId)) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
     if (typeof expectedVersion !== "string" || !/^[a-f0-9]{64}$/i.test(expectedVersion)) throw code("AGENT_FILE_STALE", "File changed since it was read");
@@ -215,8 +284,6 @@ export class FileIngestionService {
       const manifest = await this.#load(workspace);
       const file = manifest.files.find((item) => item.fileId === fileId);
       if (!file) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
-      // Publish the updated manifest first so a failed write leaves the old
-      // content intact and retryable instead of leaving a dangling entry.
       await this.#save(workspace, {
         schemaVersion: VERSION,
         files: manifest.files.filter((item) => item.fileId !== fileId),
@@ -328,8 +395,6 @@ export class FileIngestionService {
     const now = Date.now();
     let stale = false;
     if (owner === null) {
-      // A lock directory without owner.json is either a brand-new writer about to
-      // write owner.json or an empty lock dir left behind by an older release.
       const entries = await this.io.readdir(lock).catch(() => []);
       if (entries.length === 0 && now - lockStats.mtimeMs >= this.legacyLockGraceMs) {
         stale = true;
@@ -483,3 +548,42 @@ function isSafeVirtualPath(value) { if (typeof value !== "string" || value.lengt
 export function isEditableTextFile(file) { return file.kind === "text" && isEditableTextPath(file.virtualPath ?? file.originalName); }
 function isEditableTextPath(path) { const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase(); return extension === undefined || TEXT_EXTENSIONS.has(extension); }
 function code(code, message) { return Object.assign(new Error(message), { code }); }
+
+/** Unified fileId-based read path behind the workspace.open tool. */
+export class WorkspaceFileOpener {
+  #root;
+  #documents;
+
+  constructor({ root, documents }) {
+    if (typeof root !== "string" || root.length === 0) throw new TypeError("root is required");
+    if (!documents || typeof documents.extract !== "function") throw new TypeError("documents service is required");
+    this.#root = root;
+    this.#documents = documents;
+  }
+
+  async open(fileId) {
+    try {
+      const entry = await readWorkspaceFileEntry(this.#root, fileId);
+      const accessMode = classifyFileAccess(entry);
+      if (accessMode === ACCESS_MODES.documentExtract) return await this.#documents.extract(fileId);
+      if (accessMode !== ACCESS_MODES.textRead) throw documentError("AGENT_DOCUMENT_UNSUPPORTED");
+      return await this.#openText(entry);
+    } catch (error) {
+      throw typeof error?.code === "string" && error.code.startsWith("AGENT_DOCUMENT_") ? error : documentError("AGENT_DOCUMENT_INVALID");
+    }
+  }
+
+  async #openText(entry) {
+    const path = join(this.#root, entry.storedName);
+    let stats;
+    try { stats = await lstat(path); }
+    catch { throw documentError("AGENT_DOCUMENT_NOT_FOUND"); }
+    if (!stats.isFile()) throw documentError("AGENT_DOCUMENT_NOT_FOUND");
+    if (stats.size > MAX_WORKSPACE_TEXT_BYTES || entry.size > MAX_WORKSPACE_TEXT_BYTES) throw documentError("AGENT_DOCUMENT_TOO_LARGE");
+    const bytes = await readFile(path);
+    if (bytes.length !== entry.size) throw documentError("AGENT_DOCUMENT_INVALID");
+    if (createHash("sha256").update(bytes).digest("hex") !== entry.sha256) throw documentError("AGENT_DOCUMENT_INVALID");
+    if (bytes.includes(0)) throw documentError("AGENT_DOCUMENT_INVALID");
+    return bytes.toString("utf8");
+  }
+}

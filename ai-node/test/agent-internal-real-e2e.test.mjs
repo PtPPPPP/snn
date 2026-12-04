@@ -12,7 +12,7 @@ import { fromBuffer } from "@office-kit/xlsx/node";
 import { createWorkbook, addWorksheet } from "@office-kit/xlsx/workbook";
 import { setCell } from "@office-kit/xlsx/worksheet";
 import { AgentRuntimeManager, WorkspaceRuntimeRegistry, createConfiguredAgentRuntime } from "../src/agent/runtime.mjs";
-import { AgentSessionController } from "../src/agent/session-controller.mjs";
+import { AgentSessionController } from "../src/agent/session.mjs";
 import {
   BUILT_IN_TOOL_METADATA,
   CapabilityResolver,
@@ -21,10 +21,10 @@ import {
   createDefaultCapabilityResolver,
 } from "../src/agent/tools.mjs";
 import { createAgentInternalServer } from "../src/agent/internal-server.mjs";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
-import { SessionMetadataStore } from "../src/agent/session-metadata-store.mjs";
-import { FileIngestionService } from "../src/agent/workspace/file-ingestion-service.mjs";
-import { AttachmentContextResolver } from "../src/agent/attachments/attachment-context-resolver.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
+import { SessionMetadataStore } from "../src/agent/session.mjs";
+import { FileIngestionService } from "../src/agent/workspace.mjs";
+import { AttachmentContextResolver } from "../src/agent/session.mjs";
 import { buildTestPdf, buildTestDocx, docxDocumentXml, buildTestXlsx } from "./helpers/document-fixtures.mjs";
 
 const testDir = dirname(fileURLToPath(import.meta.url));

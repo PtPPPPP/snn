@@ -4,9 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRuntimeReadiness, WorkspaceRuntimeRegistry } from "../src/agent/runtime.mjs";
-import { AgentSessionController } from "../src/agent/session-controller.mjs";
-import { SessionMetadataStore } from "../src/agent/session-metadata-store.mjs";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
+import { AgentSessionController } from "../src/agent/session.mjs";
+import { SessionMetadataStore } from "../src/agent/session.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
 import { createDefaultCapabilityResolver } from "../src/agent/tools.mjs";
 
 test("workspace runtime registry single-flights per workspace and isolates keys", async () => {

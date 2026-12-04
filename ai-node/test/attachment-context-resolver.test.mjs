@@ -3,9 +3,9 @@ import test from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
-import { FileIngestionService, isEditableTextFile } from "../src/agent/workspace/file-ingestion-service.mjs";
-import { AttachmentContextResolver, buildAttachmentContext, normalizeAttachmentRequest, ATTACHMENT_LIMITS } from "../src/agent/attachments/attachment-context-resolver.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
+import { FileIngestionService, isEditableTextFile } from "../src/agent/workspace.mjs";
+import { AttachmentContextResolver, buildAttachmentContext, normalizeAttachmentRequest, ATTACHMENT_LIMITS } from "../src/agent/session.mjs";
 import { classifyFileAccess, ACCESS_MODES } from "../src/agent/documents/file-access.mjs";
 
 function body(bytes) { return (async function* () { yield Buffer.from(bytes); })(); }

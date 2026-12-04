@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "n
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
-import { FileIngestionService } from "../src/agent/workspace/file-ingestion-service.mjs";
-import { PUBLIC_UPLOAD_MAX_BYTES } from "../src/agent/public/bff.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
+import { FileIngestionService } from "../src/agent/workspace.mjs";
+import { PUBLIC_UPLOAD_MAX_BYTES } from "../src/agent/bff.mjs";
 
 function body(bytes) { return (async function* () { yield Buffer.from(bytes); })(); }
 

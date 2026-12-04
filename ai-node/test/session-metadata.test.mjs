@@ -3,9 +3,9 @@ import test from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionMetadataStore } from "../src/agent/session-metadata-store.mjs";
-import { AgentSessionController } from "../src/agent/session-controller.mjs";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
+import { SessionMetadataStore } from "../src/agent/session.mjs";
+import { AgentSessionController } from "../src/agent/session.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
 import { createDefaultCapabilityResolver } from "../src/agent/tools.mjs";
 
 const sessionId = "snn-agent-00000000-0000-4000-8000-000000000001";

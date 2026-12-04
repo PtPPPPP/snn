@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { adaptDshNotification } from "../src/agent/event-adapter.mjs";
+import { adaptDshNotification } from "../src/agent/runtime.mjs";
 
 const context = {
   runId: "run-1",

@@ -16,16 +16,16 @@ import {
   WorkspaceRuntimeRegistry,
   createConfiguredAgentRuntime,
 } from "../../ai-node/src/agent/runtime.mjs";
-import { AgentSessionController } from "../../ai-node/src/agent/session-controller.mjs";
+import {
+  AgentSessionController,
+  AttachmentContextResolver,
+  SessionMetadataStore,
+} from "../../ai-node/src/agent/session.mjs";
 import { BUILT_IN_TOOL_METADATA, createDefaultCapabilityResolver } from "../../ai-node/src/agent/tools.mjs";
 import { createAiNodeServer } from "../../ai-node/src/server.mjs";
-import { WorkspaceManager } from "../../ai-node/src/agent/workspace/workspace-manager.mjs";
-import { SessionMetadataStore } from "../../ai-node/src/agent/session-metadata-store.mjs";
-import { FileIngestionService } from "../../ai-node/src/agent/workspace/file-ingestion-service.mjs";
+import { FileIngestionService, WorkspaceManager } from "../../ai-node/src/agent/workspace.mjs";
 import { ChunkedUploadService } from "../../ai-node/src/agent/workspace/chunked-upload-service.mjs";
-import { AttachmentContextResolver } from "../../ai-node/src/agent/attachments/attachment-context-resolver.mjs";
-import { PublicAgentOwnershipStore } from "../../ai-node/src/agent/public/ownership-store.mjs";
-import { createPublicAgentBff } from "../../ai-node/src/agent/public/bff.mjs";
+import { createPublicAgentBff, PublicAgentOwnershipStore } from "../../ai-node/src/agent/bff.mjs";
 
 const repoRoot = process.cwd();
 const dshRoot = process.env.SNN_DSH_ROOT

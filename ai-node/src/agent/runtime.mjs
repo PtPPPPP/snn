@@ -3,15 +3,495 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { DshClient } from "./dsh-client.mjs";
-import { adaptDshNotification } from "./event-adapter.mjs";
-import { createSnnAgentEvent, SnnAgentRuntime } from "./contract.mjs";
-import { builtInToolMetadataFor, ToolExecutionBridge } from "./tools.mjs";
+import {
+  builtInToolMetadataFor,
+  defineToolMetadata,
+  projectDefaultToolPolicy,
+} from "./tools.mjs";
 import { DEFAULT_DOCUMENT_LIMITS } from "./documents/limits.mjs";
 import { FILE_LIMITS } from "./documents/file-limits.mjs";
 
+/** Stable event names owned by SNN AI. */
+export const SNN_AGENT_EVENT_TYPES = Object.freeze([
+  "run.started",
+  "reasoning.started",
+  "reasoning.delta",
+  "reasoning.completed",
+  "message.started",
+  "message.delta",
+  "message.completed",
+  "tool.started",
+  "tool.completed",
+  "tool.failed",
+  "approval.required",
+  "run.completed",
+  "run.incomplete",
+  "run.failed",
+  "run.cancelled",
+]);
+
+const EVENT_TYPE_SET = new Set(SNN_AGENT_EVENT_TYPES);
+const KNOWN_NOTIFICATION_METHODS = new Set([
+  "session.status",
+  "subagent.started",
+  "subagent.finished",
+  "tool.execution.started",
+]);
+const IGNORED_SESSION_EVENTS = new Set([
+  "approval/decided",
+  "agent/inbox/spliced",
+  "request/context",
+  "request/header",
+  "session/end-seed",
+  "step/end",
+  "step/start",
+  "tool/call",
+  "tool/result",
+  "turn/start",
+  "user/message",
+]);
+
+/** A requested session is not owned by the current DSH runtime process. */
+export class AgentSessionNotFoundError extends Error {
+  constructor(sessionId) {
+    super(`Agent session is not available in the current runtime: ${sessionId}`);
+    this.name = "AgentSessionNotFoundError";
+    this.code = "AGENT_SESSION_NOT_FOUND";
+  }
+}
+
+export function createSnnAgentEvent(input) {
+  if (!EVENT_TYPE_SET.has(input.type)) {
+    throw new TypeError(`Unknown SNN Agent event type: ${String(input.type)}`);
+  }
+  requireNonEmptyString(input.runId, "runId");
+  requireNonEmptyString(input.sessionId, "sessionId");
+  requireNonEmptyString(input.timestamp, "timestamp");
+  if (input.toolCallId !== undefined) requireNonEmptyString(input.toolCallId, "toolCallId");
+  if (input.error !== undefined) {
+    requireNonEmptyString(input.error.code, "error.code");
+    requireNonEmptyString(input.error.message, "error.message");
+  }
+  return Object.freeze({
+    type: input.type,
+    runId: input.runId,
+    sessionId: input.sessionId,
+    timestamp: input.timestamp,
+    ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId }),
+    ...(input.payload === undefined ? {} : { payload: Object.freeze({ ...input.payload }) }),
+    ...(input.error === undefined ? {} : { error: Object.freeze({ ...input.error }) }),
+  });
+}
+
+function requireNonEmptyString(value, name) {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new TypeError(`${name} must be a non-empty string`);
+  }
+}
+
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function emitDiagnostic(sink, payload) {
+  try {
+    sink(Object.freeze(payload));
+  } catch {
+    // Diagnostics are observational and must not alter runtime execution.
+  }
+}
+
+/** Private wrapper around the official `@deepseek-ai/dsh-sdk-client` API. */
+export class DshClient {
+  #createHarness;
+  #harnessOptions;
+  #harness;
+  #startTask;
+  #sessions = new Map();
+  #disposeTask;
+  #onInternalDiagnostic;
+  #onDispose;
+
+  constructor({ createHarness, harnessOptions, onInternalDiagnostic = () => {}, onDispose = () => {} }) {
+    if (typeof createHarness !== "function") throw new TypeError("createHarness must be a function");
+    if (typeof onInternalDiagnostic !== "function") throw new TypeError("onInternalDiagnostic must be a function");
+    if (typeof onDispose !== "function") throw new TypeError("onDispose must be a function");
+    this.#createHarness = createHarness;
+    this.#harnessOptions = { ...harnessOptions };
+    this.#onInternalDiagnostic = onInternalDiagnostic;
+    this.#onDispose = onDispose;
+  }
+
+  start() {
+    if (this.#disposeTask) throw new Error("DSH client is disposed");
+    this.#startTask ??= (async () => {
+      this.#harness = this.#createHarness(this.#harnessOptions);
+      if (typeof this.#harness?.start !== "function") throw new TypeError("Official DSH harness must provide start()");
+      await this.#harness.start();
+    })().catch((error) => { this.#diagnose("DSH_START_FAILED", error); throw error; });
+    return this.#startTask;
+  }
+
+  async createSession({ sessionId = `snn-session-${randomUUID()}`, toolPolicy } = {}) {
+    await this.start();
+    requireNonEmptyString(sessionId, "sessionId");
+    if (this.#sessions.has(sessionId)) throw new Error(`Agent session already exists: ${sessionId}`);
+    this.#sessions.set(sessionId, toolPolicy);
+    return { sessionId };
+  }
+
+  hasSession(sessionId) {
+    return typeof sessionId === "string" && this.#sessions.has(sessionId);
+  }
+
+  async resumeSession({ sessionId, toolPolicy }) {
+    await this.start();
+    requireNonEmptyString(sessionId, "sessionId");
+    if (!this.#sessions.has(sessionId)) {
+      try {
+        await this.#harness.resumeSession(sessionId, toolPolicy);
+      } catch (error) {
+        this.#diagnose("DSH_RESUME_FAILED", error);
+        if (error?.code === "SESSION_NOT_FOUND" || error?.code === "session-not-found" ||
+          (error?.name === "JsonRpcResponseError" && error.code === -32603 && error.message === `session "${sessionId}" not found`)) {
+          throw new AgentSessionNotFoundError(sessionId);
+        }
+        throw error;
+      }
+      this.#sessions.set(sessionId, toolPolicy);
+    }
+    return { sessionId };
+  }
+
+  async sendMessage({ sessionId, contentBlocks, toolPolicy, onNotification }) {
+    await this.start();
+    requireNonEmptyString(sessionId, "sessionId");
+    if (!Array.isArray(contentBlocks)) throw new TypeError("contentBlocks must be an array");
+    if (!this.#sessions.has(sessionId)) throw new AgentSessionNotFoundError(sessionId);
+    const session = this.#harness.session(sessionId);
+    const effectiveToolPolicy = toolPolicy ?? this.#sessions.get(sessionId);
+    return session.run(contentBlocks, { onNotification, toolPolicy: effectiveToolPolicy });
+  }
+
+  async abort({ sessionId }) {
+    requireNonEmptyString(sessionId, "sessionId");
+    if (!this.#sessions.has(sessionId)) throw new AgentSessionNotFoundError(sessionId);
+    return this.#harness.session(sessionId).cancel();
+  }
+
+  dispose() {
+    this.#disposeTask ??= (async () => {
+      if (this.#startTask) await this.#startTask.catch(() => {});
+      try { if (this.#harness?.close) await this.#harness.close(); }
+      finally { this.#sessions.clear(); await this.#onDispose(); }
+    })();
+    return this.#disposeTask;
+  }
+
+  #diagnose(stage, error) {
+    emitDiagnostic(this.#onInternalDiagnostic, {
+      stage,
+      name: typeof error?.name === "string" ? error.name : typeof error,
+      ...(typeof error?.code === "string" || typeof error?.code === "number" ? { code: error.code } : {}),
+      ...(isRecord(error?.data) ? { dataKeys: Object.freeze(Object.keys(error.data).sort()) } : {}),
+      ...(typeof error?.message === "string" ? { message: error.message } : {}),
+    });
+  }
+}
+
+/** Translate one official DSH notification into zero or one stable SNN event. */
+export function adaptDshNotification(notification, context, { onDiagnostic = () => {} } = {}) {
+  if (notification?.method !== "session.event" || !isRecord(notification.params)) {
+    if (typeof notification?.method === "string" && !KNOWN_NOTIFICATION_METHODS.has(notification.method)) {
+      emitDiagnostic(onDiagnostic, { code: "DSH_NOTIFICATION_UNKNOWN", ...context });
+    }
+    return null;
+  }
+  if (notification.params.sessionId !== context.sessionId) return null;
+  return adaptSessionEvent(notification.params.event, context, onDiagnostic);
+}
+
+function adaptSessionEvent(nativeEvent, context, onDiagnostic) {
+  if (!isRecord(nativeEvent) || typeof nativeEvent.type !== "string" || !isRecord(nativeEvent.data)) {
+    emitDiagnostic(onDiagnostic, { code: "DSH_SESSION_EVENT_INVALID", ...context });
+    return null;
+  }
+  const base = {
+    runId: context.runId,
+    sessionId: context.sessionId,
+    timestamp: (context.now ?? (() => new Date().toISOString()))(),
+  };
+  const data = nativeEvent.data;
+
+  switch (nativeEvent.type) {
+    case "assistant/chunk":
+      return adaptAssistantChunk(data.chunk, base);
+    case "assistant/message":
+      return createSnnAgentEvent({
+        ...base,
+        type: "message.completed",
+        payload: { content: isRecord(data.message) && Array.isArray(data.message.content) ? data.message.content : [] },
+      });
+    case "approval/asked":
+      if (typeof data.toolName !== "string") return null;
+      return createSnnAgentEvent({
+        ...base,
+        type: "approval.required",
+        ...(typeof data.callId === "string" ? { toolCallId: data.callId } : {}),
+        payload: {
+          toolName: data.toolName,
+          ...(typeof data.reason === "string" ? { reason: data.reason } : {}),
+        },
+      });
+    case "turn/end":
+      return adaptTurnEnd(data.reason, base);
+    default:
+      if (!IGNORED_SESSION_EVENTS.has(nativeEvent.type)) {
+        emitDiagnostic(onDiagnostic, { code: "DSH_SESSION_EVENT_UNKNOWN", ...context, dshEventType: nativeEvent.type });
+      }
+      return null;
+  }
+}
+
+function adaptAssistantChunk(chunk, base) {
+  if (!isRecord(chunk) || typeof chunk.type !== "string") return null;
+  switch (chunk.type) {
+    case "block-start":
+      if (chunk.blockType === "reasoning") return createSnnAgentEvent({ ...base, type: "reasoning.started" });
+      if (chunk.blockType === "text") return createSnnAgentEvent({ ...base, type: "message.started" });
+      return null;
+    case "reasoning-delta":
+      return typeof chunk.text === "string"
+        ? createSnnAgentEvent({ ...base, type: "reasoning.delta", payload: { text: chunk.text } })
+        : null;
+    case "text-delta":
+      return typeof chunk.text === "string"
+        ? createSnnAgentEvent({ ...base, type: "message.delta", payload: { text: chunk.text } })
+        : null;
+    case "block-end":
+      return isRecord(chunk.block) && chunk.block.type === "reasoning"
+        ? createSnnAgentEvent({ ...base, type: "reasoning.completed" })
+        : null;
+    default:
+      return null;
+  }
+}
+
+function adaptTurnEnd(reason, base) {
+  if (!isRecord(reason) || typeof reason.kind !== "string") {
+    return createSnnAgentEvent({ ...base, type: "run.failed", error: { code: "DSH_INVALID_TURN_END", message: "DSH turn ended without a valid reason" } });
+  }
+  if (reason.kind === "completed") {
+    return createSnnAgentEvent({ ...base, type: "run.completed", payload: { outcome: reason.kind } });
+  }
+  if (reason.kind === "max-tokens") {
+    // Generation ceiling is partial work, never green completion or infra failure.
+    return createSnnAgentEvent({ ...base, type: "run.incomplete", payload: { reason: "max_tokens" } });
+  }
+  if (reason.kind === "aborted") {
+    return createSnnAgentEvent({ ...base, type: "run.cancelled" });
+  }
+  const fallbackCode = `DSH_TURN_${reason.kind.toUpperCase().replaceAll("-", "_")}`;
+  const err = isRecord(reason.error)
+    ? {
+        code: typeof reason.error.code === "string" ? reason.error.code : fallbackCode,
+        message: typeof reason.error.message === "string"
+          ? reason.error.message
+          : typeof reason.error.name === "string" ? reason.error.name : fallbackCode,
+      }
+    : { code: fallbackCode, message: fallbackCode };
+  return createSnnAgentEvent({ ...base, type: "run.failed", error: err });
+}
+
+/** Correlates DSH tool facts to a single SNN run without owning tool execution. */
+export class ToolExecutionBridge {
+  #runs = new Map();
+  #metadataFor;
+  #now;
+  #onDiagnostic;
+
+  constructor({ metadataFor = () => undefined, now = () => new Date().toISOString(), onDiagnostic = () => {} } = {}) {
+    if (typeof metadataFor !== "function") throw new TypeError("metadataFor must be a function");
+    if (typeof onDiagnostic !== "function") throw new TypeError("onDiagnostic must be a function");
+    this.#metadataFor = metadataFor;
+    this.#now = now;
+    this.#onDiagnostic = onDiagnostic;
+  }
+
+  beginRun({ runId, sessionId }) {
+    if (this.#runs.has(runId)) throw new Error(`Tool bridge run already exists: ${runId}`);
+    this.#runs.set(runId, { sessionId, calls: new Map() });
+  }
+
+  observeDshNotification(notification, context) {
+    if (notification?.method === "tool.execution.started" && isRecord(notification.params)) {
+      const params = notification.params;
+      if (params.sessionId !== context.sessionId || typeof params.callId !== "string" || typeof params.toolName !== "string") return [];
+      return this.observeToolExecutionStarted({
+        runId: context.runId,
+        sessionId: context.sessionId,
+        toolCallId: params.callId,
+        toolName: params.toolName,
+      });
+    }
+    if (notification?.method !== "session.event" || !isRecord(notification.params)) return [];
+    if (notification.params.sessionId !== context.sessionId || !isRecord(notification.params.event)) return [];
+    const event = notification.params.event;
+    if (event.type === "tool/call") return this.#observeToolRequested(event.data, context);
+    if (event.type === "tool/result") return this.#observeToolResult(event.data, context);
+    return [];
+  }
+
+  observeToolExecutionStarted({ runId, sessionId, toolCallId, toolName }) {
+    const run = this.#runFor(runId, sessionId, toolCallId, "TOOL_EXECUTION_START_UNKNOWN_RUN");
+    if (!run) return [];
+    const call = run.calls.get(toolCallId);
+    if (!call) {
+      emitDiagnostic(this.#onDiagnostic, { code: "TOOL_EXECUTION_START_WITHOUT_REQUEST", runId, sessionId, toolCallId });
+      return [];
+    }
+    if (call.name !== toolName) {
+      emitDiagnostic(this.#onDiagnostic, { code: "TOOL_EXECUTION_START_NAME_MISMATCH", runId, sessionId, toolCallId });
+      return [];
+    }
+    if (call.state !== "requested") {
+      emitDiagnostic(this.#onDiagnostic, { code: "TOOL_EXECUTION_START_DUPLICATE_OR_TERMINAL", runId, sessionId, toolCallId });
+      return [];
+    }
+    call.state = "started";
+    return [this.#event("tool.started", runId, sessionId, toolCallId, call)];
+  }
+
+  endRun({ runId, sessionId, outcome }) {
+    const run = this.#runs.get(runId);
+    if (!run) return;
+    if (run.sessionId !== sessionId) {
+      emitDiagnostic(this.#onDiagnostic, { code: "TOOL_RUN_SESSION_MISMATCH", runId, sessionId });
+      return;
+    }
+    for (const [toolCallId, call] of run.calls) {
+      if (call.state !== "completed" && call.state !== "failed") {
+        emitDiagnostic(this.#onDiagnostic, { code: "TOOL_LIFECYCLE_INCOMPLETE_AT_RUN_END", runId, sessionId, toolCallId, outcome });
+      }
+    }
+    this.#runs.delete(runId);
+  }
+
+  dispose() {
+    this.#runs.clear();
+  }
+
+  #observeToolRequested(data, { runId, sessionId }) {
+    if (!isRecord(data) || typeof data.callId !== "string" || typeof data.name !== "string") {
+      emitDiagnostic(this.#onDiagnostic, { code: "DSH_TOOL_REQUEST_INVALID", runId, sessionId });
+      return [];
+    }
+    const run = this.#runFor(runId, sessionId, data.callId, "TOOL_REQUEST_UNKNOWN_RUN");
+    if (!run) return [];
+    if (run.calls.has(data.callId)) {
+      emitDiagnostic(this.#onDiagnostic, { code: "DSH_TOOL_REQUEST_DUPLICATE", runId, sessionId, toolCallId: data.callId });
+      return [];
+    }
+    const metadata = this.#metadata(data.name, runId, sessionId, data.callId);
+    run.calls.set(data.callId, { name: data.name, metadata, state: "requested" });
+    return [];
+  }
+
+  #observeToolResult(data, { runId, sessionId }) {
+    const result = readToolResult(data);
+    if (!result) {
+      emitDiagnostic(this.#onDiagnostic, { code: "DSH_TOOL_RESULT_INVALID", runId, sessionId });
+      return [];
+    }
+    const run = this.#runFor(runId, sessionId, result.toolCallId, "TOOL_RESULT_UNKNOWN_RUN");
+    if (!run) return [];
+    const call = run.calls.get(result.toolCallId);
+    if (!call) {
+      emitDiagnostic(this.#onDiagnostic, { code: "TOOL_RESULT_WITHOUT_REQUEST", runId, sessionId, toolCallId: result.toolCallId });
+      return [];
+    }
+    if (call.state === "requested") {
+      emitDiagnostic(this.#onDiagnostic, { code: "TOOL_RESULT_WITHOUT_EXECUTION_START", runId, sessionId, toolCallId: result.toolCallId });
+      return [];
+    }
+    if (call.state === "completed" || call.state === "failed") {
+      emitDiagnostic(this.#onDiagnostic, { code: "DSH_TOOL_RESULT_DUPLICATE_OR_CONFLICT", runId, sessionId, toolCallId: result.toolCallId });
+      return [];
+    }
+    call.state = result.isError ? "failed" : "completed";
+    return [this.#event(
+      result.isError ? "tool.failed" : "tool.completed",
+      runId,
+      sessionId,
+      result.toolCallId,
+      call,
+      result.isError ? result.error : undefined,
+    )];
+  }
+
+  #event(type, runId, sessionId, toolCallId, call, error) {
+    const metadata = call.metadata;
+    const policy = projectDefaultToolPolicy(metadata);
+    return createSnnAgentEvent({
+      type,
+      runId,
+      sessionId,
+      toolCallId,
+      timestamp: this.#now(),
+      payload: {
+        name: call.name,
+        ...(metadata === undefined
+          ? {}
+          : {
+              displayName: metadata.displayName,
+              risk: metadata.risk,
+              approvalPolicy: metadata.approvalPolicy,
+              category: metadata.category,
+            }),
+        policy: policy.decision,
+      },
+      ...(error === undefined ? {} : { error }),
+    });
+  }
+
+  #runFor(runId, sessionId, toolCallId, code) {
+    const run = this.#runs.get(runId);
+    if (!run || run.sessionId !== sessionId) {
+      emitDiagnostic(this.#onDiagnostic, { code, runId, sessionId, ...(toolCallId === undefined ? {} : { toolCallId }) });
+      return undefined;
+    }
+    return run;
+  }
+
+  #metadata(toolName, runId, sessionId, toolCallId) {
+    try {
+      const candidate = this.#metadataFor(toolName);
+      if (candidate === undefined) {
+        emitDiagnostic(this.#onDiagnostic, { code: "TOOL_METADATA_NOT_FOUND", runId, sessionId, toolCallId });
+        return undefined;
+      }
+      return defineToolMetadata(candidate);
+    } catch {
+      emitDiagnostic(this.#onDiagnostic, { code: "TOOL_METADATA_INVALID", runId, sessionId, toolCallId });
+      return undefined;
+    }
+  }
+}
+
+function readToolResult(data) {
+  if (!isRecord(data) || !isRecord(data.message) || !Array.isArray(data.message.content)) return undefined;
+  const block = data.message.content.find((item) => isRecord(item) && item.type === "tool-result");
+  if (!isRecord(block) || typeof block.toolCallId !== "string") return undefined;
+  const isError = block.isError === true;
+  return {
+    toolCallId: block.toolCallId,
+    isError,
+    ...(isError ? { error: { code: "TOOL_EXECUTION_FAILED", message: "Tool execution failed" } } : {}),
+  };
+}
+
 /** SNN-owned Agent Runtime implementation over the private DSH client. */
-export class DshRuntimeAdapter extends SnnAgentRuntime {
+export class DshRuntimeAdapter {
   #client;
   #now;
   #activeRuns = new Map();
@@ -22,9 +502,7 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
   #disposeTask;
   #failureListeners = new Set();
 
-  /** @param {{ client: object, now?: () => string, metadataFor?: (toolName: string) => Record<string, unknown> | undefined, onDiagnostic?: (diagnostic: Readonly<Record<string, unknown>>) => void, toolBridge?: ToolExecutionBridge }} options */
   constructor({ client, now = () => new Date().toISOString(), metadataFor, onDiagnostic = () => {}, toolBridge } = {}) {
-    super();
     if (!client) throw new TypeError("client is required");
     if (typeof onDiagnostic !== "function") throw new TypeError("onDiagnostic must be a function");
     this.#client = client;
@@ -47,10 +525,6 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
     return this.#client.resumeSession(options);
   }
 
-  /**
-   * Start one message and return its identity plus an async SNN event stream.
-   * @param {{ sessionId: string, content: string | unknown[], toolPolicy?: Record<string, unknown> }} input
-   */
   sendMessage({ sessionId, content, toolPolicy }) {
     this.#assertActive();
     if (typeof sessionId !== "string" || sessionId.length === 0) throw new TypeError("sessionId must be a non-empty string");
@@ -95,7 +569,10 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
           runId,
           sessionId,
           timestamp: this.#now(),
-          error: normalizeRuntimeError(error),
+          error: {
+            code: typeof error?.code === "string" ? error.code : "DSH_RUNTIME_ERROR",
+            message: error instanceof Error ? error.message : String(error),
+          },
         }));
         stream.fail(error instanceof Error ? error : new Error(String(error)));
       },
@@ -108,7 +585,6 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
     return { runId, events: stream };
   }
 
-  /** Request cancellation through the client capability. */
   abort({ sessionId, runId }) {
     this.#assertActive();
     const active = this.#activeRuns.get(runId);
@@ -123,7 +599,6 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
     return () => this.#failureListeners.delete(listener);
   }
 
-  /** Dispose the complete internal runtime. */
   dispose() {
     this.#disposeTask ??= (() => {
       this.#disposed = true;
@@ -150,11 +625,7 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
     }
     const active = this.#activeRuns.get(runId);
     if (!active || active.terminal !== undefined) {
-      try {
-        this.#onDiagnostic(Object.freeze({ code: "SNN_RUN_DUPLICATE_TERMINAL", runId, sessionId, terminal: event.type }));
-      } catch {
-        // Diagnostics are observational and must not alter the run outcome.
-      }
+      emitDiagnostic(this.#onDiagnostic, { code: "SNN_RUN_DUPLICATE_TERMINAL", runId, sessionId, terminal: event.type });
       return;
     }
     active.terminal = event.type;
@@ -166,11 +637,7 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
     const active = this.#activeRuns.get(runId);
     if (!active || active.terminal !== undefined) return;
     const type = active.cancelRequested ? "run.cancelled" : "run.completed";
-    try {
-      this.#onDiagnostic(Object.freeze({ code: "SNN_RUN_TERMINAL_FALLBACK", runId, sessionId, terminal: type }));
-    } catch {
-      // Diagnostics are observational and must not alter the run outcome.
-    }
+    emitDiagnostic(this.#onDiagnostic, { code: "SNN_RUN_TERMINAL_FALLBACK", runId, sessionId, terminal: type });
     this.#publishRunEvent(runId, sessionId, stream, createSnnAgentEvent({
       type,
       runId,
@@ -180,7 +647,6 @@ export class DshRuntimeAdapter extends SnnAgentRuntime {
   }
 }
 
-/** @param {unknown} type */
 function isRunTerminal(type) {
   return type === "run.completed" || type === "run.incomplete" || type === "run.failed" || type === "run.cancelled";
 }
@@ -222,14 +688,6 @@ class AsyncEventStream {
   [Symbol.asyncIterator]() {
     return this;
   }
-}
-
-/** @param {unknown} error */
-function normalizeRuntimeError(error) {
-  return {
-    code: typeof error?.code === "string" ? error.code : "DSH_RUNTIME_ERROR",
-    message: error instanceof Error ? error.message : String(error),
-  };
 }
 
 function isRuntimeTransportFailure(error) {
@@ -349,11 +807,7 @@ export class WorkspaceRuntimeRegistry {
   listIds() { return [...this.#entries.keys()]; }
 }
 
-/**
- * Reports whether the configured public Agent has completed one real DSH
- * startup, whether its public tool capability actually resolves, and whether a
- * real model tool-call has ever been verified.
- */
+/** Reports public Agent startup and capability readiness without touching the model. */
 export class AgentRuntimeReadiness {
   #configured;
   #ensureRuntime;
@@ -460,11 +914,8 @@ export async function createConfiguredAgentRuntime(agentConfig) {
 
 async function createWorkspaceBridgeConfig(agentConfig) {
   const directory = await mkdtemp(join(tmpdir(), "snn-agent-cordis-"));
-  const pluginPath = fileURLToPath(new URL("./workspace/dsh-workspace-read-plugin.mjs", import.meta.url));
   const filesystemPluginPath = fileURLToPath(new URL("./workspace/dsh-workspace-fs-plugin.mjs", import.meta.url));
-  const spreadsheetPluginPath = fileURLToPath(new URL("./workspace/dsh-workspace-spreadsheet-plugin.mjs", import.meta.url));
-  const wordPluginPath = fileURLToPath(new URL("./workspace/dsh-workspace-word-plugin.mjs", import.meta.url));
-  const labPluginPath = fileURLToPath(new URL("./workspace/dsh-snn-lab-plugin.mjs", import.meta.url));
+  const toolsPluginPath = fileURLToPath(new URL("./dsh-tools-plugin.mjs", import.meta.url));
   const configPath = join(directory, "cordis.yml");
   const quoted = (value) => JSON.stringify(value);
   const documentLimits = JSON.stringify(agentConfig.documentLimits ?? DEFAULT_DOCUMENT_LIMITS);
@@ -491,24 +942,12 @@ async function createWorkspaceBridgeConfig(agentConfig) {
     "            config:",
     `              workspaceRoot: ${quoted(agentConfig.runtimeCwd)}`,
     `              maxEditableBytes: ${FILE_LIMITS.agentTextEditableBytes}`,
-    "          - id: snn-workspace-read",
-    `            name: ${quoted(pathToFileURL(pluginPath).href)}`,
+    "          - id: snn-workspace-tools",
+    `            name: ${quoted(pathToFileURL(toolsPluginPath).href)}`,
     "            config:",
     `              workspaceRoot: ${quoted(agentConfig.runtimeCwd)}`,
     `              documentLimits: ${documentLimits}`,
     `              fetchAllowPrivate: ${agentConfig.fetchAllowPrivateNetworks === true}`,
-    "          - id: snn-workspace-spreadsheet",
-    `            name: ${quoted(pathToFileURL(spreadsheetPluginPath).href)}`,
-    "            config:",
-    `              workspaceRoot: ${quoted(agentConfig.runtimeCwd)}`,
-    "          - id: snn-workspace-word",
-    `            name: ${quoted(pathToFileURL(wordPluginPath).href)}`,
-    "            config:",
-    `              workspaceRoot: ${quoted(agentConfig.runtimeCwd)}`,
-    "          - id: snn-workspace-lab",
-    `            name: ${quoted(pathToFileURL(labPluginPath).href)}`,
-    "            config:",
-    `              workspaceRoot: ${quoted(agentConfig.runtimeCwd)}`,
     "",
   ].join("\n"), "utf8");
   return { configPath, dispose: () => rm(directory, { recursive: true, force: true }).catch(() => {}) };

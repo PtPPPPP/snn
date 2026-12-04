@@ -1,43 +1,445 @@
-import { mkdir, rm } from "node:fs/promises";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { link, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { TEXT_EXTENSIONS, createDefaultDocumentParserRegistry } from "../documents/file-access.mjs";
-import { DOCUMENT_PREVIEW_EXTENSIONS } from "../../../../shared/agent-files.mjs";
-import { DEFAULT_DOCUMENT_LIMITS } from "../documents/limits.mjs";
-import { FILE_LIMITS } from "../documents/file-limits.mjs";
-import { isEditableTextFile } from "../workspace/file-ingestion-service.mjs";
-import { startSseHeartbeat } from "../sse-heartbeat.mjs";
-import { hashOwnerToken } from "./ownership-store.mjs";
-import { generateOwnerToken, getOwnerTokenFromRequest, buildOwnerCookie, DEFAULT_COOKIE_NAME } from "./cookie.mjs";
-import { PublicResourceGuard } from "./resource-guard.mjs";
+import { TEXT_EXTENSIONS, createDefaultDocumentParserRegistry } from "./documents/file-access.mjs";
+import { DOCUMENT_PREVIEW_EXTENSIONS } from "../../../shared/agent-files.mjs";
+import { DEFAULT_DOCUMENT_LIMITS } from "./documents/limits.mjs";
+import { FILE_LIMITS } from "./documents/file-limits.mjs";
+import { isEditableTextFile } from "./workspace.mjs";
 
 const SESSION_ID_RE = /^snn-agent-[a-z0-9-]{8,80}$/;
 const RUN_ID_RE = /^snn-run-[a-z0-9-]{8,80}$/;
+const OWNERSHIP_VERSION = 1;
 
-// Read-only text preview reuses the single authoritative TEXT_EXTENSIONS
-// registry (file-access.mjs) so preview, direct edit, agent read, and
-// attachment classification can never disagree about a text extension such as
-// `.css`. The download endpoint keeps its `attachment` contract.
 const PREVIEW_EXTENSIONS = TEXT_EXTENSIONS;
-// All size bounds come from the one authoritative FILE_LIMITS registry so the
-// public HTTP layer and production ingestion can never drift apart.
 const MAX_PREVIEW_BYTES = FILE_LIMITS.previewMaxBytes;
-const documentParsers = createDefaultDocumentParserRegistry();
-// Direct user editing reuses the preview envelope: a file is editable exactly
-// when it loads as preview (UTF-8 text within this bound). Keeping both limits
-// identical makes the boundary easy to reason about.
 const MAX_DIRECT_EDIT_BYTES = FILE_LIMITS.directTextEditMaxBytes;
+const documentParsers = createDefaultDocumentParserRegistry();
 
-// Hard ceiling for a single public upload request body. Sourced from the same
-// registry as the production FileIngestionService maxUploadBytes in
-// src/index.mjs, so the two are guaranteed aligned.
 export const PUBLIC_UPLOAD_MAX_BYTES = FILE_LIMITS.uploadMaxBytes;
+export const DEFAULT_COOKIE_NAME = "snn_agent_owner";
+export const DEFAULT_SSE_HEARTBEAT_MS = 15_000;
+const HEARTBEAT_FRAME = ": ping\n\n";
 
-const PUBLIC_SSE_EVENTS = new Set([
+export const PUBLIC_SSE_EVENTS = new Set([
   "run.started", "reasoning.started", "reasoning.delta", "reasoning.completed",
   "message.started", "message.delta", "message.completed", "tool.started",
   "tool.completed", "tool.failed", "approval.required", "run.completed", "run.incomplete", "run.failed", "run.cancelled",
 ]);
+
+/* -------------------- SSE Heartbeat & Shared Stream Helpers -------------------- */
+
+export function startSseHeartbeat(response, { intervalMs = DEFAULT_SSE_HEARTBEAT_MS } = {}) {
+  if (!Number.isInteger(intervalMs) || intervalMs <= 0) {
+    return { stop() {}, isRunning: () => false };
+  }
+  let timer = setInterval(() => {
+    if (response.writableEnded || response.destroyed) {
+      stop();
+      return;
+    }
+    response.write(HEARTBEAT_FRAME);
+  }, intervalMs);
+  timer.unref?.();
+  response.once("close", stop);
+
+  function stop() {
+    if (timer === null) return;
+    clearInterval(timer);
+    timer = null;
+    response.removeListener("close", stop);
+  }
+
+  return { stop, isRunning: () => timer !== null };
+}
+
+export function publicSseEvent(event) {
+  const out = {
+    type: event.type,
+    runId: event.runId,
+    sessionId: event.sessionId,
+    timestamp: event.timestamp,
+    ...(typeof event.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
+  };
+  if (event.type === "run.incomplete") return { ...out, payload: { reason: typeof event.payload?.reason === "string" ? event.payload.reason : "max_tokens" } };
+  if (event.type === "run.failed") return { ...out, error: { code: "AGENT_RUN_FAILED", message: "Agent run failed" } };
+  if (event.type === "tool.failed") {
+    const p = event.payload;
+    return {
+      ...out,
+      ...(p && typeof p === "object"
+        ? {
+            payload: {
+              ...(typeof p.name === "string" ? { name: p.name } : {}),
+              ...(typeof p.displayName === "string" ? { displayName: p.displayName } : {}),
+              ...(typeof p.risk === "string" ? { risk: p.risk } : {}),
+              ...(typeof p.category === "string" ? { category: p.category } : {}),
+              ...(typeof p.policy === "string" ? { policy: p.policy } : {}),
+            },
+          }
+        : {}),
+      error: { code: "TOOL_EXECUTION_FAILED", message: "Tool execution failed" },
+    };
+  }
+  if (event.type === "message.delta" || event.type === "reasoning.delta") {
+    return typeof event.payload?.text === "string" ? { ...out, payload: { text: event.payload.text } } : out;
+  }
+  if (event.type === "tool.started" || event.type === "tool.completed") {
+    const p = event.payload;
+    return p && typeof p === "object"
+      ? {
+          ...out,
+          payload: {
+            ...(typeof p.name === "string" ? { name: p.name } : {}),
+            ...(typeof p.displayName === "string" ? { displayName: p.displayName } : {}),
+            ...(typeof p.risk === "string" ? { risk: p.risk } : {}),
+            ...(typeof p.category === "string" ? { category: p.category } : {}),
+            ...(typeof p.policy === "string" ? { policy: p.policy } : {}),
+          },
+        }
+      : out;
+  }
+  return out;
+}
+
+export async function streamAgentSse({
+  request,
+  response,
+  controller,
+  sessionId,
+  run,
+  heartbeatMs,
+  extraHeaders = {},
+  failureError = { code: "AGENT_RUN_FAILED", message: "Agent run failed" },
+}) {
+  let disconnected = false;
+  let terminalSeen = false;
+  const onClose = () => {
+    if (!response.writableEnded) {
+      disconnected = true;
+      void controller.cancel(sessionId, run.runId).catch(() => {});
+    }
+  };
+  request.once("aborted", onClose);
+  response.once("close", onClose);
+  response.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+    ...extraHeaders,
+  });
+  response.flushHeaders?.();
+  const heartbeat = startSseHeartbeat(response, { intervalMs: heartbeatMs });
+  try {
+    for await (const event of run.events) {
+      if (!PUBLIC_SSE_EVENTS.has(event.type)) continue;
+      if (event.type === "run.completed" || event.type === "run.incomplete" || event.type === "run.failed" || event.type === "run.cancelled") terminalSeen = true;
+      if (!disconnected && !response.writableEnded) {
+        response.write(`event: ${event.type}\ndata: ${JSON.stringify(publicSseEvent(event))}\n\n`);
+      }
+      if (terminalSeen) break;
+    }
+  } catch {
+    if (!terminalSeen && !disconnected && !response.writableEnded) {
+      response.write(`event: run.failed\ndata: ${JSON.stringify({ type: "run.failed", runId: run.runId, sessionId, timestamp: new Date().toISOString(), error: failureError })}\n\n`);
+    }
+  } finally {
+    heartbeat.stop();
+    request.removeListener("aborted", onClose);
+    response.removeListener("close", onClose);
+    controller.finish(sessionId, run.runId);
+    if (!response.writableEnded) response.end();
+  }
+}
+
+export async function readBoundedJson(request, maxBytes) {
+  if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+    throw Object.assign(new Error("content-type must be application/json"), { status: 400, code: "INVALID_CONTENT_TYPE" });
+  }
+  const chunks = [];
+  let len = 0;
+  for await (const chunk of request) {
+    len += chunk.length;
+    if (len > maxBytes) throw Object.assign(new Error("Request too large"), { status: 413, code: "REQUEST_TOO_LARGE" });
+    chunks.push(chunk);
+  }
+  if (len === 0) return undefined;
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw Object.assign(new Error("Invalid JSON"), { status: 400, code: "MALFORMED_JSON" }); }
+}
+
+/* -------------------- Ownership Cookies & Store -------------------- */
+
+export function generateOwnerToken() {
+  return randomBytes(32).toString("hex");
+}
+
+export function parseCookies(cookieHeader) {
+  const out = new Map();
+  if (typeof cookieHeader !== "string" || cookieHeader.length === 0) return out;
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const name = part.slice(0, eq).trim();
+    const value = part.slice(eq + 1).trim();
+    const unquoted = value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+    try { out.set(name, decodeURIComponent(unquoted)); } catch { out.set(name, unquoted); }
+  }
+  return out;
+}
+
+export function getOwnerTokenFromRequest(request, cookieName = DEFAULT_COOKIE_NAME) {
+  const cookies = parseCookies(request.headers.cookie);
+  const raw = cookies.get(cookieName) ?? cookies.get(`__Host-${cookieName}`);
+  if (typeof raw !== "string" || raw.length === 0) return undefined;
+  if (!/^[a-f0-9]{64}$/i.test(raw)) return undefined;
+  return raw.toLowerCase();
+}
+
+export function buildOwnerCookie(token, { cookieName = DEFAULT_COOKIE_NAME, secure = false, sameSite = "Strict", path = "/api/agent", maxAgeSeconds } = {}) {
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new TypeError("owner token must be 64 hex");
+  const name = secure ? `__Host-${cookieName}` : cookieName;
+  const effectivePath = secure ? "/" : path;
+  const parts = [`${name}=${encodeURIComponent(token)}`, `Path=${effectivePath}`, "HttpOnly", `SameSite=${sameSite}`];
+  if (secure) parts.push("Secure");
+  if (Number.isInteger(maxAgeSeconds) && maxAgeSeconds > 0) parts.push(`Max-Age=${maxAgeSeconds}`);
+  return parts.join("; ");
+}
+
+export function clearOwnerCookie({ cookieName = DEFAULT_COOKIE_NAME, secure = false } = {}) {
+  const name = secure ? `__Host-${cookieName}` : cookieName;
+  const effectivePath = secure ? "/" : "/api/agent";
+  const parts = [`${name}=`, `Path=${effectivePath}`, "HttpOnly", "SameSite=Strict", "Max-Age=0"];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export function hashOwnerToken(token) {
+  if (typeof token !== "string" || token.length === 0) throw new TypeError("owner token is required");
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+export function equalHashes(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  try {
+    const ba = Buffer.from(a, "hex");
+    const bb = Buffer.from(b, "hex");
+    return ba.length === bb.length && timingSafeEqual(ba, bb);
+  } catch {
+    return false;
+  }
+}
+
+/** Server-owned browser ownership bindings with a write-through in-memory index. */
+export class PublicAgentOwnershipStore {
+  #cache = new Map();
+  #seeded = false;
+
+  constructor(root) {
+    if (typeof root !== "string" || root.length === 0) throw new TypeError("ownership root is required");
+    this.root = root;
+  }
+
+  async #ensureSeeded() {
+    if (this.#seeded) return;
+    try {
+      const files = await readdir(this.root);
+      for (const file of files) {
+        if (!file.endsWith(".json")) continue;
+        const sessionId = file.replace(/\.json$/, "");
+        if (!SESSION_ID_RE.test(sessionId) || this.#cache.has(sessionId)) continue;
+        try {
+          const text = await readFile(join(this.root, file), "utf8");
+          this.#cache.set(sessionId, normalizeOwnership(JSON.parse(text)));
+        } catch {}
+      }
+      this.#seeded = true;
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        this.#seeded = true;
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async create(sessionId, ownerTokenHash) {
+    assertOwnershipSessionId(sessionId);
+    if (typeof ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(ownerTokenHash)) throw new TypeError("ownerTokenHash must be SHA-256 hex");
+    const record = Object.freeze({
+      schemaVersion: OWNERSHIP_VERSION,
+      sessionId,
+      ownerTokenHash,
+      createdAt: new Date().toISOString(),
+      lastAccessAt: new Date().toISOString(),
+    });
+    await mkdir(this.root, { recursive: true });
+    const target = this.#path(sessionId);
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await writeFile(tmp, JSON.stringify(record), { encoding: "utf8", flag: "wx" });
+      try {
+        await link(tmp, target);
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => {});
+        if (error?.code === "EEXIST") throw Object.assign(new Error("Ownership already exists"), { code: "AGENT_OWNERSHIP_EXISTS" });
+        throw error;
+      }
+      await rm(tmp, { force: true });
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
+    this.#cache.set(sessionId, record);
+    return record;
+  }
+
+  async get(sessionId) {
+    assertOwnershipSessionId(sessionId);
+    let text;
+    try { text = await readFile(this.#path(sessionId), "utf8"); }
+    catch (error) {
+      this.#cache.delete(sessionId);
+      if (error?.code === "ENOENT") throw Object.assign(new Error("Ownership not found"), { code: "AGENT_SESSION_NOT_FOUND" });
+      throw error;
+    }
+    try {
+      const record = normalizeOwnership(JSON.parse(text));
+      this.#cache.set(sessionId, record);
+      return record;
+    } catch (error) {
+      this.#cache.delete(sessionId);
+      if (error?.code?.startsWith("AGENT_")) throw error;
+      throw invalidOwnership();
+    }
+  }
+
+  async verify(sessionId, presentedToken) {
+    let record;
+    try { record = await this.get(sessionId); }
+    catch (error) {
+      if (error?.code === "AGENT_SESSION_NOT_FOUND" || error?.code === "AGENT_OWNERSHIP_CORRUPT") {
+        throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+      }
+      throw error;
+    }
+    if (typeof presentedToken !== "string" || presentedToken.length === 0) {
+      throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+    }
+    let presentedHash;
+    try { presentedHash = hashOwnerToken(presentedToken); } catch {
+      throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+    }
+    if (!equalHashes(record.ownerTokenHash, presentedHash)) {
+      throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+    }
+    return record;
+  }
+
+  async touch(sessionId) {
+    assertOwnershipSessionId(sessionId);
+    let record = this.#cache.get(sessionId);
+    if (!record) {
+      try { record = await this.get(sessionId); }
+      catch { return; }
+    }
+    const updated = normalizeOwnership({ ...record, lastAccessAt: new Date().toISOString() });
+    const target = this.#path(sessionId);
+    const tmp = `${target}.${process.pid}.${Date.now()}.touch.tmp`;
+    try {
+      await writeFile(tmp, JSON.stringify(updated), { encoding: "utf8" });
+      await rename(tmp, target);
+      this.#cache.set(sessionId, updated);
+    } catch {
+      await rm(tmp, { force: true }).catch(() => {});
+    }
+  }
+
+  async delete(sessionId) {
+    assertOwnershipSessionId(sessionId);
+    this.#cache.delete(sessionId);
+    await rm(this.#path(sessionId), { force: true });
+  }
+
+  async countAll() {
+    await this.#ensureSeeded();
+    return this.#cache.size;
+  }
+
+  async listAllIds() {
+    await this.#ensureSeeded();
+    return [...this.#cache.keys()];
+  }
+
+  async countByOwner(ownerTokenHash) {
+    if (typeof ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(ownerTokenHash)) return 0;
+    await this.#ensureSeeded();
+    let count = 0;
+    for (const rec of this.#cache.values()) {
+      if (equalHashes(rec.ownerTokenHash, ownerTokenHash)) count += 1;
+    }
+    return count;
+  }
+
+  async listByOwner(ownerTokenHash) {
+    if (typeof ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(ownerTokenHash)) return [];
+    await this.#ensureSeeded();
+    const out = [];
+    for (const rec of this.#cache.values()) {
+      if (equalHashes(rec.ownerTokenHash, ownerTokenHash)) out.push(rec);
+    }
+    return out;
+  }
+
+  async sweepExpired(nowMs, ttlMs) {
+    const expired = [];
+    try {
+      const files = await readdir(this.root);
+      for (const file of files) {
+        if (!file.endsWith(".json")) continue;
+        const full = join(this.root, file);
+        const sessionId = file.replace(/\.json$/, "");
+        try {
+          const text = await readFile(full, "utf8");
+          const rec = normalizeOwnership(JSON.parse(text));
+          this.#cache.set(rec.sessionId, rec);
+          const last = Date.parse(rec.lastAccessAt);
+          if (!Number.isFinite(last) || (Number.isFinite(ttlMs) && ttlMs > 0 && nowMs - last > ttlMs)) {
+            expired.push(rec.sessionId);
+            this.#cache.delete(rec.sessionId);
+          }
+        } catch {
+          this.#cache.delete(sessionId);
+          if (SESSION_ID_RE.test(sessionId)) expired.push(sessionId);
+        }
+      }
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    return expired;
+  }
+
+  #path(sessionId) { return join(this.root, `${sessionId}.json`); }
+}
+
+function normalizeOwnership(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalidOwnership();
+  if (value.schemaVersion !== OWNERSHIP_VERSION) throw invalidOwnership();
+  if (typeof value.sessionId !== "string" || !SESSION_ID_RE.test(value.sessionId)) throw invalidOwnership();
+  if (typeof value.ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(value.ownerTokenHash)) throw invalidOwnership();
+  if (typeof value.createdAt !== "string" || typeof value.lastAccessAt !== "string") throw invalidOwnership();
+  return Object.freeze({ schemaVersion: OWNERSHIP_VERSION, sessionId: value.sessionId, ownerTokenHash: value.ownerTokenHash, createdAt: value.createdAt, lastAccessAt: value.lastAccessAt });
+}
+
+function invalidOwnership() { return Object.assign(new Error("Ownership record is invalid"), { code: "AGENT_OWNERSHIP_CORRUPT" }); }
+function assertOwnershipSessionId(sessionId) { if (!SESSION_ID_RE.test(sessionId)) throw Object.assign(new Error("Ownership sessionId is invalid"), { code: "AGENT_OWNERSHIP_CORRUPT" }); }
+
+/* -------------------- Public Agent BFF -------------------- */
+
+function tooMany(code, message) {
+  return Object.assign(new Error(message), { status: 429, code });
+}
 
 export function createPublicAgentBff({
   config,
@@ -53,7 +455,14 @@ export function createPublicAgentBff({
   chunkedUploads = null,
 }) {
   if (!publicConfig) throw new TypeError("publicConfig is required");
-  const guard = new PublicResourceGuard(publicConfig.limits);
+  const rawLimits = publicConfig.limits ?? {};
+  const limits = {
+    maxSessionsGlobal: rawLimits.maxSessionsGlobal ?? 100,
+    maxSessionsPerOwner: rawLimits.maxSessionsPerOwner ?? 10,
+    maxActiveRunsGlobal: rawLimits.maxActiveRunsGlobal ?? 20,
+    maxActiveRunsPerOwner: rawLimits.maxActiveRunsPerOwner ?? 3,
+    maxActiveWorkspaces: rawLimits.maxActiveWorkspaces ?? 100,
+  };
   const cookieName = publicConfig.cookieName ?? DEFAULT_COOKIE_NAME;
   const cookieSecure = publicConfig.cookieSecure ?? false;
   const ttlMs = publicConfig.sessionTtlMs ?? 24 * 60 * 60 * 1000;
@@ -90,17 +499,15 @@ export function createPublicAgentBff({
   function isOriginAllowed(request) {
     const origin = request.headers.origin;
     if (!origin) return { allowed: false, origin: undefined, missing: true };
-    const allowed = config.allowedOrigins.includes(origin);
-    return { allowed, origin, missing: false };
+    return { allowed: config.allowedOrigins.includes(origin), origin, missing: false };
   }
 
   function sendJson(response, status, body, originInfo) {
-    const headers = {
+    response.writeHead(status, {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       ...(originInfo ? corsHeaders(originInfo.origin, originInfo.allowed) : {}),
-    };
-    response.writeHead(status, headers);
+    });
     response.end(JSON.stringify(body));
   }
 
@@ -152,7 +559,6 @@ export function createPublicAgentBff({
       token = issueOwnerToken(response);
       return { token, issued: true };
     }
-    // refresh sliding window
     const cookie = buildOwnerCookie(token, { cookieName, secure: cookieSecure, path: "/api/agent", maxAgeSeconds: Math.floor(ttlMs / 1000) });
     const existing = response.getHeader("set-cookie");
     if (existing) {
@@ -161,10 +567,6 @@ export function createPublicAgentBff({
       response.setHeader("set-cookie", cookie);
     }
     return { token, issued: false };
-  }
-
-  async function verifyOwnership(sessionId, token) {
-    return ownershipStore.verify(sessionId, token);
   }
 
   async function resolveWorkspaceForSession(sessionId) {
@@ -196,26 +598,17 @@ export function createPublicAgentBff({
     return { workspace, binding };
   }
 
-  async function countGlobalActiveRuns() {
+  async function countActiveRuns(ownerHash) {
     try {
+      if (ownerHash) {
+        const owned = await ownershipStore.listByOwner(ownerHash);
+        let count = 0;
+        for (const rec of owned) if (controller.activeRunId(rec.sessionId)) count += 1;
+        return count;
+      }
       const allIds = await ownershipStore.listAllIds();
       let count = 0;
-      for (const sid of allIds) {
-        if (controller.activeRunId(sid)) count += 1;
-      }
-      return count;
-    } catch {
-      return 0;
-    }
-  }
-
-  async function countPerOwnerActiveRuns(ownerHash) {
-    try {
-      const owned = await ownershipStore.listByOwner(ownerHash);
-      let count = 0;
-      for (const rec of owned) {
-        if (controller.activeRunId(rec.sessionId)) count += 1;
-      }
+      for (const sid of allIds) if (controller.activeRunId(sid)) count += 1;
       return count;
     } catch { return 0; }
   }
@@ -241,7 +634,6 @@ export function createPublicAgentBff({
       try { await metadataStore.delete(sessionId); } catch {}
     } else {
       try { await metadataStore.delete(sessionId); } catch {}
-      // also try to clean workspace dir if exists
       try { await rm(join(workspaceBase, sessionId.replace("snn-agent-", "snn-workspace-")), { recursive: true, force: true }); } catch {}
     }
     try { await ownershipStore.delete(sessionId); } catch {}
@@ -261,7 +653,6 @@ export function createPublicAgentBff({
 
     if (!isPublicAgentPath(path)) return false;
 
-    // CORS preflight
     if (method === "OPTIONS") {
       if (!originInfo.allowed) {
         sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo);
@@ -278,7 +669,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // GET /api/agent/catalog
     if (path === "/api/agent/catalog" && method === "GET") {
       if (!originInfo.missing && !originInfo.allowed) {
         sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo);
@@ -289,7 +679,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // POST /api/agent/sessions
     if (path === "/api/agent/sessions" && method === "POST") {
       if (!originInfo.allowed) { sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo); return true; }
       await maybeSweep();
@@ -297,10 +686,12 @@ export function createPublicAgentBff({
       const ownerHash = hashOwnerToken(token);
       const globalCount = await ownershipStore.countAll();
       const perOwnerCount = await ownershipStore.countByOwner(ownerHash);
-      try { await guard.checkSessionCreate({ globalCount, perOwnerCount }); } catch (e) { sendError(response, e, originInfo, path); return true; }
+      if (perOwnerCount >= limits.maxSessionsPerOwner) { sendError(response, tooMany("AGENT_PUBLIC_SESSION_LIMIT_PER_OWNER", "Too many agent sessions for this browser"), originInfo, path); return true; }
+      if (globalCount >= limits.maxSessionsGlobal) { sendError(response, tooMany("AGENT_PUBLIC_SESSION_LIMIT_GLOBAL", "Too many agent sessions"), originInfo, path); return true; }
+      if (globalCount >= limits.maxActiveWorkspaces) { sendError(response, tooMany("AGENT_PUBLIC_WORKSPACE_LIMIT_GLOBAL", "Too many active workspaces"), originInfo, path); return true; }
 
       let body;
-      try { body = await readJsonBody(request, config.agent.maxBodyBytes); } catch (e) { sendError(response, e, originInfo, path); return true; }
+      try { body = await readBoundedJson(request, config.agent.maxBodyBytes); } catch (e) { sendError(response, e, originInfo, path); return true; }
       if (body !== undefined) {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           sendError(response, Object.assign(new Error("Invalid request"), { status: 400, code: "INVALID_REQUEST" }), originInfo, path);
@@ -361,7 +752,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // GET /api/agent/sessions (list own)
     if (path === "/api/agent/sessions" && method === "GET") {
       if (!originInfo.missing && !originInfo.allowed) { sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo); return true; }
       const token = getOwnerToken(request);
@@ -375,7 +765,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // Special handler for cancel: POST /api/agent/sessions/:sessionId/runs/:runId/cancel
     const cancelMatch = /^\/api\/agent\/sessions\/([^/]+)\/runs\/([^/]+)\/cancel$/.exec(path);
     if (cancelMatch && method === "POST") {
       const [, sessionId, runId] = cancelMatch;
@@ -386,7 +775,7 @@ export function createPublicAgentBff({
       if (!originInfo.allowed) { sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo); return true; }
       const token = getOwnerToken(request);
       if (!token) { sendError(response, Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" }), originInfo, path); return true; }
-      try { await verifyOwnership(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
+      try { await ownershipStore.verify(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
       await ownershipStore.touch(sessionId).catch(() => {});
       try {
         await controller.cancel(sessionId, runId);
@@ -395,7 +784,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // DELETE /api/agent/sessions/:sessionId
     const deleteSessionMatch = /^\/api\/agent\/sessions\/([^/]+)$/.exec(path);
     if (deleteSessionMatch && method === "DELETE") {
       const sessionId = deleteSessionMatch[1];
@@ -403,7 +791,7 @@ export function createPublicAgentBff({
       if (!originInfo.allowed) { sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo); return true; }
       const token = getOwnerToken(request);
       if (!token) { sendError(response, Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" }), originInfo, path); return true; }
-      try { await verifyOwnership(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
+      try { await ownershipStore.verify(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
       try {
         await cleanupSession(sessionId);
         sendJson(response, 200, { sessionId, status: "deleted" }, originInfo);
@@ -411,8 +799,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // Chunked uploads: declare -> PUT chunks -> complete / cancel. Guarded by
-    // the same origin + ownership rules as the direct file path.
     const uploadMatch = /^\/api\/agent\/sessions\/([^/]+)\/uploads(?:\/([^/]+))?(?:\/(chunks|complete))?(?:\/([0-9]+))?$/.exec(path);
     if (uploadMatch && (method === "POST" || method === "PUT" || method === "DELETE")) {
       const [, sessionId, uploadId, uploadAction, chunkIndexRaw] = uploadMatch;
@@ -431,7 +817,7 @@ export function createPublicAgentBff({
         sendError(response, Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" }), originInfo, path);
         return true;
       }
-      try { await verifyOwnership(sessionId, uploadToken); } catch (e) { sendError(response, e, originInfo, path); return true; }
+      try { await ownershipStore.verify(sessionId, uploadToken); } catch (e) { sendError(response, e, originInfo, path); return true; }
       await ownershipStore.touch(sessionId).catch(() => {});
       await maybeSweep();
       if (!chunkedUploads) {
@@ -441,7 +827,7 @@ export function createPublicAgentBff({
       try {
         if (isCreate) {
           let body;
-          try { body = await readJsonBody(request, 4096); } catch { throw Object.assign(new Error("Invalid request"), { status: 400, code: "INVALID_REQUEST" }); }
+          try { body = await readBoundedJson(request, 4096); } catch { throw Object.assign(new Error("Invalid request"), { status: 400, code: "INVALID_REQUEST" }); }
           const upload = await chunkedUploads.create({
             sessionId,
             originalName: body?.originalName,
@@ -470,7 +856,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // All other session sub-routes need sessionId
     const sessionSubMatch = /^\/api\/agent\/sessions\/([^/]+)\/(files|runs)(?:\/([^/]+)(?:\/(preview|content))?)?$/.exec(path);
     if (!sessionSubMatch) return false;
     const [, sessionId, sub, subId, action] = sessionSubMatch;
@@ -479,7 +864,6 @@ export function createPublicAgentBff({
       return true;
     }
 
-    // For mutating, require origin; for GET, allow but check if present
     if (sub === "files" || sub === "runs") {
       if (method === "POST" || method === "DELETE") {
         if (!originInfo.allowed) { sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo); return true; }
@@ -491,7 +875,7 @@ export function createPublicAgentBff({
         sendError(response, Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" }), originInfo, path);
         return true;
       }
-      try { await verifyOwnership(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
+      try { await ownershipStore.verify(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
       await ownershipStore.touch(sessionId).catch(() => {});
       await maybeSweep();
 
@@ -553,21 +937,18 @@ export function createPublicAgentBff({
           return true;
         }
         if (method === "DELETE" && subId) {
-          const fileId = subId;
           try {
             const { workspace } = await resolveWorkspaceForSession(sessionId);
-            await ingestionService.remove({ workspaceId: workspace.id, fileId });
+            await ingestionService.remove({ workspaceId: workspace.id, fileId: subId });
             response.writeHead(204, corsHeaders(originInfo.origin, originInfo.allowed));
             response.end();
           } catch (e) { sendError(response, e, originInfo, path); }
           return true;
         }
         if (method === "PUT" && subId && action === "content") {
-          // Direct user editing: optimistic concurrency on baseSha256, reuse of
-          // the agent-authoritative writeEditableText mutation path.
           try {
             const { workspace } = await resolveWorkspaceForSession(sessionId);
-            const body = await readJsonBody(request, MAX_DIRECT_EDIT_BYTES + 4096);
+            const body = await readBoundedJson(request, MAX_DIRECT_EDIT_BYTES + 4096);
             if (!body || typeof body.content !== "string" || typeof body.baseSha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.baseSha256)) {
               throw Object.assign(new Error("Invalid request"), { status: 400, code: "INVALID_REQUEST" });
             }
@@ -587,8 +968,6 @@ export function createPublicAgentBff({
               content: body.content,
               expected: { kind: "replaceIfVersion", version: body.baseSha256 },
             });
-            // writeEditableText returns the raw manifest entry (including the
-            // server-private storedName): project it onto the public shape.
             const safeFile = {
               fileId: result.file.fileId,
               originalName: result.file.originalName,
@@ -633,7 +1012,7 @@ export function createPublicAgentBff({
       if (sub === "runs") {
         if (method === "POST" && !subId) {
           let body;
-          try { body = await readJsonBody(request, config.agent.maxBodyBytes); } catch (e) { sendError(response, e, originInfo, path); return true; }
+          try { body = await readBoundedJson(request, config.agent.maxBodyBytes); } catch (e) { sendError(response, e, originInfo, path); return true; }
           if (!body || typeof body.message !== "string") {
             sendError(response, Object.assign(new Error("Invalid request"), { status: 400, code: "INVALID_REQUEST" }), originInfo, path);
             return true;
@@ -648,12 +1027,10 @@ export function createPublicAgentBff({
             sendError(response, Object.assign(new Error("Invalid request"), { status: 400, code: "INVALID_REQUEST" }), originInfo, path);
             return true;
           }
-          try {
-            const ownerHash = hashOwnerToken(token);
-            const globalActiveRuns = await countGlobalActiveRuns();
-            const perOwnerActiveRuns = await countPerOwnerActiveRuns(ownerHash);
-            await guard.checkRunStart({ globalActiveRuns, perOwnerActiveRuns });
-          } catch (e) { sendError(response, e, originInfo, path); return true; }
+          const ownerHash = hashOwnerToken(token);
+          const [globalActiveRuns, perOwnerActiveRuns] = await Promise.all([countActiveRuns(), countActiveRuns(ownerHash)]);
+          if (perOwnerActiveRuns >= limits.maxActiveRunsPerOwner) { sendError(response, tooMany("AGENT_PUBLIC_RUN_LIMIT_PER_OWNER", "Too many active runs for this browser"), originInfo, path); return true; }
+          if (globalActiveRuns >= limits.maxActiveRunsGlobal) { sendError(response, tooMany("AGENT_PUBLIC_RUN_LIMIT_GLOBAL", "Too many active runs"), originInfo, path); return true; }
 
           try {
             await resolveWorkspaceForSession(sessionId);
@@ -663,7 +1040,15 @@ export function createPublicAgentBff({
               ...(body.presetId ? { presetId: body.presetId } : {}),
               ...(body.skillId ? { skillId: body.skillId } : {}),
             });
-            await proxySse(request, response, controller, sessionId, run, originInfo);
+            await streamAgentSse({
+              request,
+              response,
+              controller,
+              sessionId,
+              run,
+              heartbeatMs: config.agent?.sseHeartbeatMs,
+              extraHeaders: corsHeaders(originInfo.origin, originInfo.allowed),
+            });
           } catch (e) { sendError(response, e, originInfo, path); }
           return true;
         }
@@ -681,25 +1066,7 @@ export function createPublicAgentBff({
     return extension === undefined || PREVIEW_EXTENSIONS.has(extension);
   }
 
-  async function readJsonBody(request, maxBytes) {
-    if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
-      throw Object.assign(new Error("Invalid content type"), { status: 400, code: "INVALID_CONTENT_TYPE" });
-    }
-    const chunks = [];
-    let len = 0;
-    for await (const chunk of request) {
-      len += chunk.length;
-      if (len > maxBytes) throw Object.assign(new Error("Request too large"), { status: 413, code: "REQUEST_TOO_LARGE" });
-      chunks.push(chunk);
-    }
-    if (len === 0) return undefined;
-    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
-    catch { throw Object.assign(new Error("Invalid JSON"), { status: 400, code: "MALFORMED_JSON" }); }
-  }
-
   async function readBoundedRaw(request, maxBytes) {
-    // Chunk bodies are raw bytes, not multipart: read up to maxBytes and reject
-    // anything beyond so a lying content-length cannot balloon memory.
     const chunks = [];
     let len = 0;
     for await (const chunk of request) {
@@ -760,89 +1127,6 @@ export function createPublicAgentBff({
       try { filename = decodeURIComponent(encodedFilename.slice(7)); } catch { return null; }
     }
     return { name: parameters.get("name"), filename };
-  }
-
-  async function proxySse(request, response, controller, sessionId, run, originInfo) {
-    let disconnected = false;
-    let terminalSeen = false;
-    const onClose = () => {
-      if (!response.writableEnded) {
-        disconnected = true;
-        controller.cancel(sessionId, run.runId).catch(() => {});
-      }
-    };
-    request.once("aborted", onClose);
-    response.once("close", onClose);
-    response.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      connection: "keep-alive",
-      "x-accel-buffering": "no",
-      ...corsHeaders(originInfo.origin, originInfo.allowed),
-    });
-    response.flushHeaders?.();
-    // One run can queue for minutes behind llama-server's single slot while its
-    // own connection stays completely silent. Without a beat an idle-closing
-    // edge cuts the stream before any terminal event can reach the client.
-    const heartbeat = startSseHeartbeat(response, { intervalMs: config.agent?.sseHeartbeatMs });
-    try {
-      for await (const event of run.events) {
-        if (!PUBLIC_SSE_EVENTS.has(event.type)) continue;
-        if (event.type === "run.completed" || event.type === "run.incomplete" || event.type === "run.failed" || event.type === "run.cancelled") terminalSeen = true;
-        if (!disconnected && !response.writableEnded) {
-          response.write(`event: ${event.type}\ndata: ${JSON.stringify(publicSseEvent(event))}\n\n`);
-        }
-        if (terminalSeen) break;
-      }
-    } catch {
-      if (!terminalSeen && !disconnected && !response.writableEnded) {
-        response.write(`event: run.failed\ndata: ${JSON.stringify({ type: "run.failed", runId: run.runId, sessionId, timestamp: new Date().toISOString(), error: { code: "AGENT_RUN_FAILED", message: "Agent run failed" } })}\n\n`);
-      }
-    } finally {
-      heartbeat.stop();
-      request.removeListener("aborted", onClose);
-      response.removeListener("close", onClose);
-      controller.finish(sessionId, run.runId);
-      if (!response.writableEnded) response.end();
-    }
-  }
-
-  function publicSseEvent(event) {
-    const out = {
-      type: event.type,
-      runId: event.runId,
-      sessionId: event.sessionId,
-      timestamp: event.timestamp,
-      ...(typeof event.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
-    };
-    if (event.type === "run.incomplete") return { ...out, payload: { reason: typeof event.payload?.reason === "string" ? event.payload.reason : "max_tokens" } };
-    if (event.type === "run.failed") return { ...out, error: { code: "AGENT_RUN_FAILED", message: "Agent run failed" } };
-    if (event.type === "tool.failed") {
-      const p = event.payload;
-      return {
-        ...out,
-        ...(p && typeof p === "object"
-          ? {
-              payload: {
-                ...(typeof p.name === "string" ? { name: p.name } : {}),
-                ...(typeof p.displayName === "string" ? { displayName: p.displayName } : {}),
-                ...(typeof p.risk === "string" ? { risk: p.risk } : {}),
-                ...(typeof p.category === "string" ? { category: p.category } : {}),
-                ...(typeof p.policy === "string" ? { policy: p.policy } : {}),
-              },
-            }
-          : {}),
-        error: { code: "TOOL_EXECUTION_FAILED", message: "Tool execution failed" },
-      };
-    }
-    if (event.type === "message.delta" || event.type === "reasoning.delta") {
-      return typeof event.payload?.text === "string" ? { ...out, payload: { text: event.payload.text } } : out;
-    }
-    if (event.type === "tool.started" || event.type === "tool.completed") {
-      const p = event.payload;
-      return p && typeof p === "object" ? { ...out, payload: { ...(typeof p.name === "string" ? { name: p.name } : {}), ...(typeof p.displayName === "string" ? { displayName: p.displayName } : {}), ...(typeof p.risk === "string" ? { risk: p.risk } : {}), ...(typeof p.category === "string" ? { category: p.category } : {}), ...(typeof p.policy === "string" ? { policy: p.policy } : {}) } } : out;
-    }
-    return out;
   }
 
   return { handlePublicRequest, isPublicAgentPath, maybeSweep, cleanupSession };

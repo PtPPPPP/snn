@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:http";
 import { EventEmitter } from "node:events";
-import { DEFAULT_SSE_HEARTBEAT_MS, startSseHeartbeat } from "../src/agent/sse-heartbeat.mjs";
+import { DEFAULT_SSE_HEARTBEAT_MS, startSseHeartbeat } from "../src/agent/bff.mjs";
 import { parseSseEvent, takeSseEvents } from "../src/sse.mjs";
 
 // Production measurement against the live tunnel: 122.3s of silence survived and

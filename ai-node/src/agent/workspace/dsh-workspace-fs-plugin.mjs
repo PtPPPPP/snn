@@ -1,7 +1,6 @@
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { FileIngestionService } from "./file-ingestion-service.mjs";
-import { WorkspaceManager } from "./workspace-manager.mjs";
+import { FileIngestionService, WorkspaceManager } from "../workspace.mjs";
 
 const anchor = process.env.SNN_DSH_PLUGIN_RESOLVE_FROM;
 if (!anchor) throw new Error("SNN_DSH_PLUGIN_RESOLVE_FROM is required for SNN workspace filesystem bridge");

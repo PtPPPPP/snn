@@ -1,12 +1,6 @@
 import { createServer } from "node:http";
-import { httpError } from "./session-controller.mjs";
-import { startSseHeartbeat } from "./sse-heartbeat.mjs";
-
-const SSE_EVENT_TYPES = new Set([
-  "run.started", "reasoning.started", "reasoning.delta", "reasoning.completed",
-  "message.started", "message.delta", "message.completed", "tool.started",
-  "tool.completed", "tool.failed", "approval.required", "run.completed", "run.incomplete", "run.failed", "run.cancelled",
-]);
+import { readBoundedJson, streamAgentSse } from "./bff.mjs";
+import { httpError } from "./session.mjs";
 
 export function createAgentInternalServer({ config, controller, manager, ingestionService, logger = console }) {
   if (config.host !== "127.0.0.1") throw new Error("Agent Internal API must listen on 127.0.0.1 only");
@@ -72,66 +66,31 @@ async function handleRequest(request, response, { config, controller, manager, i
       return;
     }
     if (action !== "runs" || runId) throw httpError(404, "NOT_FOUND", "route was not found");
-    const body = await readJsonBody(request, config.maxBodyBytes);
+    const body = await readBoundedJson(request, config.maxBodyBytes);
     if (!isExactMessageBody(body)) throw httpError(400, "INVALID_REQUEST", "request body must contain only message and an optional attachments array of file ids");
     const run = await controller.startRun(sessionId, { message: body.message, attachments: body.attachments });
-    streamRun(request, response, controller, sessionId, run, config.sseHeartbeatMs);
+    void streamAgentSse({
+      request,
+      response,
+      controller,
+      sessionId,
+      run,
+      heartbeatMs: config.sseHeartbeatMs,
+      failureError: { code: "AGENT_RUNTIME_UNAVAILABLE", message: "Agent runtime failed" },
+    });
   } catch (error) {
     sendError(response, error, logger, path);
   }
 }
 
-function streamRun(request, response, controller, sessionId, run, heartbeatMs) {
-  let disconnected = false;
-  let terminalSeen = false;
-  const cancelOnDisconnect = () => {
-    if (!response.writableEnded) {
-      disconnected = true;
-      void controller.cancel(sessionId, run.runId).catch(() => {});
-    }
-  };
-  request.once("aborted", cancelOnDisconnect);
-  response.once("close", cancelOnDisconnect);
-  response.writeHead(200, {
-    "content-type": "text/event-stream; charset=utf-8",
-    "cache-control": "no-cache, no-transform",
-    connection: "keep-alive",
-    "x-accel-buffering": "no",
-  });
-  response.flushHeaders?.();
-  // The internal surface carries one run over the same kind of single long-lived
-  // response as the public BFF, so it needs the same idle keep-alive.
-  const heartbeat = startSseHeartbeat(response, { intervalMs: heartbeatMs });
-  void (async () => {
-    try {
-      for await (const event of run.events) {
-        if (!SSE_EVENT_TYPES.has(event.type)) continue;
-        if (event.type === "run.completed" || event.type === "run.incomplete" || event.type === "run.failed" || event.type === "run.cancelled") terminalSeen = true;
-        if (!disconnected && !response.writableEnded) response.write(`event: ${event.type}\ndata: ${JSON.stringify(publicSseEvent(event))}\n\n`);
-      }
-    } catch {
-      if (!terminalSeen && !disconnected && !response.writableEnded) writeSse(response, "run.failed", publicRunFailure(sessionId, run));
-    } finally {
-      heartbeat.stop();
-      request.removeListener("aborted", cancelOnDisconnect);
-      // Symmetric with the public BFF. Leaving this registered lets a close that
-      // arrives after the run already finished request a cancel against a run the
-      // controller no longer tracks, which it rejects as stale.
-      response.removeListener("close", cancelOnDisconnect);
-      controller.finish(sessionId, run.runId);
-      if (!response.writableEnded) response.end();
-    }
-  })();
-}
-
 async function requireEmptyJsonBody(request, maxBodyBytes) {
-  const body = await readJsonBody(request, maxBodyBytes);
+  const body = await readBoundedJson(request, maxBodyBytes);
   if (body === undefined) return;
   if (!isRecord(body) || Object.keys(body).length !== 0) throw httpError(400, "INVALID_REQUEST", "request body must be empty");
 }
 
 function readSessionCreateBody(request, maxBodyBytes) {
-  return readJsonBody(request, maxBodyBytes).then((body) => {
+  return readBoundedJson(request, maxBodyBytes).then((body) => {
     if (body === undefined) return {};
     if (!isRecord(body)) throw httpError(400, "INVALID_REQUEST", "request body is invalid");
     const keys = Object.keys(body);
@@ -141,26 +100,9 @@ function readSessionCreateBody(request, maxBodyBytes) {
   });
 }
 
-async function readJsonBody(request, maxBodyBytes) {
-  if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
-    throw httpError(400, "INVALID_CONTENT_TYPE", "content-type must be application/json");
-  }
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request) {
-    length += chunk.length;
-    if (length > maxBodyBytes) throw httpError(413, "REQUEST_TOO_LARGE", "request body exceeds the allowed size");
-    chunks.push(chunk);
-  }
-  if (length === 0) return undefined;
-  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
-  catch { throw httpError(400, "MALFORMED_JSON", "request body must be valid JSON"); }
-}
-
 function isExactMessageBody(body) {
   if (!isRecord(body)) return false;
   const keys = Object.keys(body);
-  // Strict contract: only the message and an optional attachments file id array.
   if (keys.length < 1 || keys.length > 2) return false;
   if (keys.some((key) => key !== "message" && key !== "attachments")) return false;
   if (typeof body.message !== "string") return false;
@@ -168,45 +110,10 @@ function isExactMessageBody(body) {
   return true;
 }
 
-function publicRunFailure(sessionId, run) {
-  return { type: "run.failed", runId: run.runId, sessionId, timestamp: new Date().toISOString(), error: { code: "AGENT_RUNTIME_UNAVAILABLE", message: "Agent runtime failed" } };
-}
-
-function publicSseEvent(event) {
-  const output = {
-    type: event.type,
-    runId: event.runId,
-    sessionId: event.sessionId,
-    timestamp: event.timestamp,
-    ...(typeof event.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
-  };
-  if (event.type === "run.incomplete") return { ...output, payload: { reason: typeof event.payload?.reason === "string" ? event.payload.reason : "max_tokens" } };
-  if (event.type === "run.failed") return { ...output, error: { code: "AGENT_RUN_FAILED", message: "Agent run failed" } };
-  if (event.type === "tool.failed") return { ...output, error: { code: "TOOL_EXECUTION_FAILED", message: "Tool execution failed" } };
-  if (event.type === "message.delta" || event.type === "reasoning.delta") {
-    return typeof event.payload?.text === "string" ? { ...output, payload: { text: event.payload.text } } : output;
-  }
-  if (event.type === "tool.started" || event.type === "tool.completed") {
-    const payload = event.payload;
-    return isRecord(payload) ? {
-      ...output,
-      payload: {
-        ...(typeof payload.name === "string" ? { name: payload.name } : {}),
-        ...(typeof payload.displayName === "string" ? { displayName: payload.displayName } : {}),
-        ...(typeof payload.risk === "string" ? { risk: payload.risk } : {}),
-        ...(typeof payload.policy === "string" ? { policy: payload.policy } : {}),
-      },
-    } : output;
-  }
-  return output;
-}
-
 function sendJson(response, status, body) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   response.end(JSON.stringify(body));
 }
-
-function writeSse(response, type, body) { response.write(`event: ${type}\ndata: ${JSON.stringify(body)}\n\n`); }
 
 function sendError(response, error, logger, path) {
   const status = Number.isInteger(error?.status) ? error.status : error?.code === "AGENT_SESSION_NOT_FOUND" ? 404 : error?.code === "AGENT_RUNTIME_INCOMPATIBLE" ? 503 : 500;

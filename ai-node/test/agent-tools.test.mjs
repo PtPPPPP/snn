@@ -5,15 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   SkillRegistry,
-  ToolExecutionBridge,
   ToolRegistry,
   createDefaultCapabilityResolver,
   createDshToolPolicy,
   defineToolMetadata,
   projectDefaultToolPolicy,
-  riskFromDshCallKind,
 } from "../src/agent/tools.mjs";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
+import { ToolExecutionBridge } from "../src/agent/runtime.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
 import {
   computeWorkspaceTextDiff,
   runNetworkLabSimulation,
@@ -196,12 +195,6 @@ test("tool metadata, risk mapping, and default policy", () => {
   });
   assert.equal(Object.isFrozen(toolMeta), true);
   assert.equal(toolMeta.risk, "READ");
-
-  assert.equal(riskFromDshCallKind("read"), "READ");
-  assert.equal(riskFromDshCallKind("edit"), "WRITE");
-  assert.equal(riskFromDshCallKind("execute"), "EXEC");
-  assert.equal(riskFromDshCallKind("fetch"), "EXTERNAL");
-  assert.throws(() => riskFromDshCallKind("other"), /explicit SNN risk mapping/);
 
   assert.deepEqual(projectDefaultToolPolicy({ risk: "READ" }), { decision: "allow" });
   for (const risk of ["WRITE", "EXEC", "EXTERNAL"]) {

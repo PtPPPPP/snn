@@ -3,11 +3,11 @@ import test from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WorkspaceManager } from "../src/agent/workspace/workspace-manager.mjs";
-import { FileIngestionService } from "../src/agent/workspace/file-ingestion-service.mjs";
+import { WorkspaceManager } from "../src/agent/workspace.mjs";
+import { FileIngestionService } from "../src/agent/workspace.mjs";
 import { DocumentExtractionService, readWorkspaceFileEntry } from "../src/agent/documents/document-extraction-service.mjs";
 import { DEFAULT_DOCUMENT_LIMITS } from "../src/agent/documents/limits.mjs";
-import { WorkspaceFileOpener } from "../src/agent/workspace/workspace-file-opener.mjs";
+import { WorkspaceFileOpener } from "../src/agent/workspace.mjs";
 import { buildTestPdf, buildTestDocx, docxDocumentXml, buildTestXlsx } from "./helpers/document-fixtures.mjs";
 
 function body(bytes) { return (async function* () { yield Buffer.from(bytes); })(); }

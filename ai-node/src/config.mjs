@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { DEFAULT_SSE_HEARTBEAT_MS } from "./agent/sse-heartbeat.mjs";
+import { DEFAULT_SSE_HEARTBEAT_MS } from "./agent/bff.mjs";
 
 const DEFAULT_ALLOWED_ORIGINS = ["http://127.0.0.1:8765", "http://localhost:8765"];
 
@@ -66,7 +66,6 @@ function loadAgentConfig(environment) {
   const base = {
     enabled,
     host,
-    releaseId: readReleaseId(environment.SNN_RELEASE_ID),
     port: readPositiveInteger(environment.SNN_AGENT_INTERNAL_PORT, 8788, "SNN_AGENT_INTERNAL_PORT"),
     maxBodyBytes: readPositiveInteger(environment.SNN_AGENT_INTERNAL_MAX_BODY_BYTES, 16_384, "SNN_AGENT_INTERNAL_MAX_BODY_BYTES"),
     messageMaxLength: readPositiveInteger(environment.SNN_AGENT_INTERNAL_MESSAGE_MAX_LENGTH, 16_384, "SNN_AGENT_INTERNAL_MESSAGE_MAX_LENGTH"),
@@ -180,6 +179,7 @@ export function loadConfig(environment = process.env) {
   const publicAgent = loadPublicAgentConfig(environment, agent);
   return {
     host,
+    releaseId: readReleaseId(environment.SNN_RELEASE_ID),
     port: readPositiveInteger(environment.SNN_AI_NODE_PORT, 8787, "SNN_AI_NODE_PORT"),
     allowedOrigins: allowedOrigins.length > 0 ? allowedOrigins : DEFAULT_ALLOWED_ORIGINS,
     upstreamBaseUrl: normalizeUpstreamBaseUrl(

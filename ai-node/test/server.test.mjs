@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { request as nodeRequest } from "node:http";
 import test from "node:test";
+import { loadConfig } from "../src/config.mjs";
 import { createAiNodeServer } from "../src/server.mjs";
 
 const baseConfig = {
@@ -134,7 +135,7 @@ test("status exposes the configured deployment revision without exposing configu
       const response = await fetch(`${baseUrl}/api/ai/status`);
       assert.equal((await response.json()).releaseId, "923823b");
     },
-    { releaseId: "923823b" },
+    loadConfig({ SNN_RELEASE_ID: "923823b" }),
   );
 });
 

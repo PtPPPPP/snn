@@ -3,8 +3,8 @@ import test from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PublicAgentOwnershipStore, hashOwnerToken, equalHashes } from "../src/agent/public/ownership-store.mjs";
-import { generateOwnerToken, parseCookies, buildOwnerCookie, getOwnerTokenFromRequest } from "../src/agent/public/cookie.mjs";
+import { PublicAgentOwnershipStore, hashOwnerToken, equalHashes } from "../src/agent/bff.mjs";
+import { generateOwnerToken, parseCookies, buildOwnerCookie, getOwnerTokenFromRequest } from "../src/agent/bff.mjs";
 
 test("ownership store hashes and verifies with timing-safe compare", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "snn-ownership-"));

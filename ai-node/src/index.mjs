@@ -8,17 +8,17 @@ import {
   WorkspaceRuntimeRegistry,
   createConfiguredAgentRuntime,
 } from "./agent/runtime.mjs";
-import { AgentSessionController } from "./agent/session-controller.mjs";
+import {
+  AgentSessionController,
+  AttachmentContextResolver,
+  SessionMetadataStore,
+} from "./agent/session.mjs";
 import { BUILT_IN_TOOL_METADATA, createDefaultCapabilityResolver } from "./agent/tools.mjs";
 import { createAgentInternalServer } from "./agent/internal-server.mjs";
-import { WorkspaceManager } from "./agent/workspace/workspace-manager.mjs";
-import { SessionMetadataStore } from "./agent/session-metadata-store.mjs";
-import { FileIngestionService } from "./agent/workspace/file-ingestion-service.mjs";
+import { FileIngestionService, WorkspaceManager } from "./agent/workspace.mjs";
 import { FILE_LIMITS } from "./agent/documents/file-limits.mjs";
 import { ChunkedUploadService } from "./agent/workspace/chunked-upload-service.mjs";
-import { AttachmentContextResolver } from "./agent/attachments/attachment-context-resolver.mjs";
-import { PublicAgentOwnershipStore } from "./agent/public/ownership-store.mjs";
-import { createPublicAgentBff } from "./agent/public/bff.mjs";
+import { createPublicAgentBff, PublicAgentOwnershipStore } from "./agent/bff.mjs";
 
 const config = loadConfig();
 
