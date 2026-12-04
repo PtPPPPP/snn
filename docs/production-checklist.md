@@ -5,26 +5,22 @@
 ## 当前生产 AI 链路
 
 ```text
-Browser → https://snnai.cn (Worker + React) → api.snnai.cn → Cloudflare Tunnel → AI11 127.0.0.1:8787 → ai-node → Qwen
+浏览器 → snnai.cn → api.snnai.cn 的 SNN 路径 → snn-ai-gateway
+       → Cloudflare Access → ai-origin.snnai.cn → Tunnel → AI11 127.0.0.1:8877 → AI Node
 ```
 
-- `api.snnai.cn` 通过命名 Tunnel 直接指向 ai-node（127.0.0.1:8787），不经过 Gateway Worker。
-- `cloudflare-ai-gateway/` 目前**不在生产请求路径中**，保留作为可选的边缘限流、Access 鉴权与校验层。
+- `api.snnai.cn` 是共享域名。Gateway 管理 `/api/ai`、`/api/agent` 和 `/internal` 的根路径及子路径。`/v1`、Hermes、登录与 WebSocket 由原 Tunnel 转发给 `127.0.0.1:8787` 上的 Caddy。
+- 私有 Tunnel 只将 SNN API 路径转发给 `127.0.0.1:8877`。Access 应用 `SNN AI Origin` 仅允许 Gateway 的专用服务令牌。
 
-## Cloudflare AI Gateway 状态与部署决策
+## Gateway 验收
 
-- **已支持（已在 Gateway Worker 本地实现并通过单测）**：
+- 每次发布应核对以下契约。
   - `GET /api/ai/status` 保留并透传 `capabilities.agent`、`capabilities.attachments`、`capabilities.agentReadiness` 与 `releaseId`（同时保留普通聊天 `thinking` / `webSearch` 字段）；
   - `/api/agent/*` 严格白名单路由代理（`catalog`、`sessions`、`runs` SSE 直通与取消传播、`files` 列表/上传/预览/直接编辑/下载/删除、`uploads` 分片上传）；
-  - 归属 Cookie（请求透传 `cookie`、响应保留 `set-cookie`）、Allowlisted CORS + `Access-Control-Allow-Credentials: true`、读/写分层限流；
+  - 请求和响应仅传递 SNN 会话归属 Cookie。Agent 跨源访问要求允许的 Origin 及 `Access-Control-Allow-Credentials: true`。读取、写入与上传分片使用各自的限流计数。
   - 拒绝未在白名单内的任意路径（包括 `/internal/agent/*` 与路径穿越），返回 404。
-- **待启用（独立部署决策，当前未切流量）**：
-  - 将 `api.snnai.cn` 流量从直连 Tunnel 切换到 `cloudflare-ai-gateway` Worker 属于独立部署决策，需维护者评估后再行切换与配置路由。
-- **需平台侧确认（若未来启用 Gateway）**：
-  - `cloudflare-ai-gateway/wrangler.jsonc` 中的真实私有 `AI_ORIGIN_URL`（命名 Tunnel 域名，不得与公网域名循环）；
-  - Cloudflare Access Service Token Secrets（`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`）；
-  - 真实的 Cloudflare Rate Limiting `namespace_id`（替换示例值 `878701` / `878702`）；
-  - 确认 Cloudflare Worker 请求体大小配额与前端分片大小（4 MiB 分片 / 50 MiB 总上限）匹配（`MAX_AGENT_UPLOAD_BODY_BYTES`）。
+- 核对活动 Worker 版本包含 `CF_ACCESS_CLIENT_ID`、`CF_ACCESS_CLIENT_SECRET` 两个 Secret。私有 Origin 的匿名状态请求应返回 403，公开状态应返回 `online: true` 和 AI11 的 `releaseId`。
+- 除小文件外，使用超过 4 MiB 的合成文件验收分片上传，并比较下载字节。单文件上限为 50 MiB。
 - AI Node 默认绑定 `127.0.0.1`，通过 Tunnel 暴露 HTTPS，不直接暴露公网。
 - Qwen/模型 API Key 只能保存在 AI Node 环境中。
 
@@ -71,7 +67,7 @@ npm run preflight:production -- --strict
 ## 部署顺序
 
 1. 准备并验证 Qwen Runtime 与 AI Node，确认只监听 `127.0.0.1`。
-2. 确认 Cloudflare Tunnel 将 `api.snnai.cn` 指向 `127.0.0.1:8787`。
+2. 核对公开 Tunnel 指向 Caddy 的 `8787`，私有 Tunnel 指向 AI Node 的 `8877`，然后检查 Access 与三个 Worker Routes。
 3. 配置网站正式域名与 HTTPS。
 4. 运行 `npm run verify` 与 production preflight。
 5. 由维护者部署 Website。
@@ -86,4 +82,6 @@ npm run preflight:production -- --strict
 
 ## 回滚
 
-发现异常时，回滚 Website 到上一份已验证版本，恢复上一份配置，再重新执行 status、`/ai/` 与 SSE smoke。不要用 DNS 临时绕过安全边界。
+Gateway 版本回归时，优先切回含有效 Access 凭据的已验证 Worker 版本。需要恢复切换前的路径时，在 `snn-ai-gateway` 的 Domains & Routes 中移除 `api.snnai.cn/api/ai*`、`api.snnai.cn/api/agent*` 和 `api.snnai.cn/internal*` 三条 Worker Routes。原公开 Tunnel 会将请求交回 Caddy。同步更新 `cloudflare-ai-gateway/wrangler.jsonc` 的 `routes`，避免下次部署重新绑定。
+
+回滚后复测 `/api/ai/status`、聊天 SSE、`/v1/models` 与登录跳转。私有域名的 Access 策略和 Tunnel 可继续保留。

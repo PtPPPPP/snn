@@ -65,6 +65,26 @@ function delayedSseResponse(chunks, intervalMs) {
   }), { headers: { "content-type": "text/event-stream" } });
 }
 
+test("shared-host wildcard routes preserve sibling services and own the namespace roots with queries", async () => {
+  const deps = { logger: logger(), fetchImpl: async (request, init) => {
+    assert.equal(request.headers.has("CF-Access-Client-Secret"), false);
+    assert.equal(request.headers.has("CF-Access-Client-Id"), false);
+    assert.equal(init.redirect, "manual");
+    return new Response(null, { status: 302, headers: { location: "/login" } });
+  } };
+  for (const path of ["/api/aircraft", "/api/agent-tools", "/internalization"]) {
+    const res = await handleRequest(new Request(`https://api.snnai.cn${path}`), environment(), deps);
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("location"), "/login");
+  }
+  for (const path of ["/api/ai?view=summary", "/api/agent?view=summary", "/internal?view=summary", "/internal/agent/health"]) {
+    const res = await handleRequest(new Request(`https://api.snnai.cn${path}`), environment(), deps);
+    assert.equal(res.status, 404);
+  }
+  const staging = await handleRequest(new Request("https://gateway.example.com/api/aircraft"), environment(), deps);
+  assert.equal(staging.status, 404);
+});
+
 test("status forwards a valid online contract", async () => {
   const response = await handleRequest(
     new Request("https://gateway.example.com/api/ai/status"),
@@ -112,6 +132,7 @@ test("chat forwards only messages and adds Access service token headers", async 
     environment(),
     {
       fetchImpl: async (_url, init) => {
+        assert.equal(init.redirect, "manual");
         requestHeaders = new Headers(init.headers);
         requestBody = JSON.parse(init.body);
         return new Response(
@@ -329,6 +350,7 @@ test("status preserves agent capability fields and releaseId when provided by AI
     },
   );
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-credentials"), "true");
   assert.deepEqual(await response.json(), {
     online: true,
     model: "Qwen3-test",
@@ -336,6 +358,32 @@ test("status preserves agent capability fields and releaseId when provided by AI
     releaseId: "bf0b44f",
     capabilities: { thinking: true, webSearch: true, agent: true, attachments: true, agentReadiness: readiness },
   });
+});
+
+test("agent rejects origin redirects and keeps Access credentials on the private host", async () => {
+  const response = await handleRequest(new Request("https://gateway.example.com/api/agent/catalog"), environment(), {
+    fetchImpl: async (_url, init) => {
+      assert.equal(init.redirect, "manual");
+      return Response.redirect("https://login.example.test/");
+    },
+    logger: logger(),
+  });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("location"), null);
+});
+
+test("upload chunks use a separate per-IP counter and enforce its limit", async () => {
+  const url = "https://gateway.example.com/api/agent/sessions/snn-agent-12345678/uploads/snn-upload-12345678/chunks/12";
+  const request = new Request(url, { method: "PUT", headers: { origin: "https://www.example.com", "cf-connecting-ip": "192.0.2.1" }, body: "chunk" });
+  const keys = [];
+  const env = environment({
+    AI_CHAT_RATE_LIMIT: rateLimiter(false),
+    AI_STATUS_RATE_LIMIT: { async limit({ key }) { keys.push(key); return { success: keys.length === 1 }; } },
+  });
+  const dependencies = { fetchImpl: async () => new Response(null, { status: 204 }), logger: logger() };
+  assert.equal((await handleRequest(request.clone(), env, dependencies)).status, 204);
+  assert.equal((await handleRequest(request, env, dependencies)).status, 429);
+  assert.deepEqual(keys, ["chunk:192.0.2.1", "chunk:192.0.2.1"]);
 });
 
 test("gateway forwards allowlisted Agent routes with ownership cookies, restricted file ops, streaming, cancel, and rate limits while rejecting arbitrary paths", async () => {
@@ -370,7 +418,11 @@ test("gateway forwards allowlisted Agent routes with ownership cookies, restrict
         assert.equal(init.headers["CF-Access-Client-Id"], "test-client-id");
         return new Response(JSON.stringify({ sessionId, status: "created" }), {
           status: 201,
-          headers: { "content-type": "application/json", "set-cookie": "snn_agent_owner=tok123; Path=/api/agent; HttpOnly; SameSite=Strict" },
+          headers: [
+            ["content-type", "application/json"],
+            ["set-cookie", "snn_agent_owner=tok123; Path=/api/agent; HttpOnly; SameSite=Strict"],
+            ["set-cookie", "CF_Authorization=private; Secure; HttpOnly"],
+          ],
         });
       },
       logger: logger(),
@@ -379,12 +431,13 @@ test("gateway forwards allowlisted Agent routes with ownership cookies, restrict
   assert.equal(created.status, 201);
   assert.equal(created.headers.get("access-control-allow-credentials"), "true");
   assert.match(created.headers.get("set-cookie") ?? "", /snn_agent_owner=tok123/);
+  assert.equal(created.headers.getSetCookie().length, 1);
 
   // 3. Restricted file operations forward Cookie & headers and preserve binary download headers
   const uploaded = await handleRequest(
     new Request(`https://gateway.example.com/api/agent/sessions/${sessionId}/files`, {
       method: "POST",
-      headers: { origin, cookie: "snn_agent_owner=tok123", "content-type": "application/octet-stream", "x-snn-file-name": "notes.md" },
+      headers: { origin, cookie: "CF_Authorization=browser; snn_agent_owner=tok123", "content-type": "application/octet-stream", "x-snn-file-name": "notes.md" },
       body: "hello",
     }),
     environment(),
@@ -403,7 +456,7 @@ test("gateway forwards allowlisted Agent routes with ownership cookies, restrict
     new Request(`https://gateway.example.com/api/agent/sessions/${sessionId}/files/${fileId}/content`, {
       method: "PUT",
       headers: { origin, cookie: "snn_agent_owner=tok123", "content-type": "application/json" },
-      body: JSON.stringify({ content: "updated", baseSha256: "a".repeat(64) }),
+      body: JSON.stringify({ content: "a".repeat(70_000), baseSha256: "a".repeat(64) }),
     }),
     environment(),
     {

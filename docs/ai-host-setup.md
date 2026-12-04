@@ -5,17 +5,13 @@
 ## 最终结构
 
 ```text
-Qwen Runtime          http://127.0.0.1:8000/v1
-        ↑
-SNN AI Node           http://127.0.0.1:8787
-        ↑
-cloudflared Tunnel    api.snnai.cn
+api.snnai.cn 的 SNN 路径 → Gateway → Access → ai-origin.snnai.cn
+    → cloudflared → AI11 127.0.0.1:8877 (SNN AI Node) → 模型运行时
 ```
 
 三项本地程序必须运行在同一台模型电脑上。Qwen Runtime 不得直接被 Tunnel 指向。
 
-> `cloudflare-ai-gateway/` Worker 目前**不在生产请求路径中**，保留作为未来可选的
-> 限流/校验层。如需启用，参见该目录 README。
+下文单机示例使用 AI Node 默认端口 `8787`。生产 AI11 已将该端口分配给共享 Caddy，检查 AI Node 时使用 `8877`。共享域名的 `/v1`、Hermes、登录和 WebSocket 继续由 Caddy 提供。
 
 ## 1. 先运行并验证 Qwen Runtime
 
@@ -141,17 +137,16 @@ cloudflared.exe service install <TUNNEL_TOKEN>
 创建 Tunnel Published Application：
 
 ```text
-Hostname: ai-origin.example.com
-Service:  http://127.0.0.1:8787
+Hostname: ai-origin.snnai.cn
+Path:     ^/api/(ai|agent)(/.*)?$
+Service:  http://127.0.0.1:8877
 ```
 
 不要将 Tunnel 指向 `127.0.0.1:8000`。
 
-## 4. 保护 AI Origin（可选，当前生产未启用 Gateway）
+## 4. 保护 AI Origin
 
-> 当前生产链路 `api.snnai.cn` 通过 Tunnel 直接指向 ai-node，
-> **不经过** `cloudflare-ai-gateway` Worker。以下步骤仅在启用
-> Gateway 层时需要执行。
+AI11 的私有入口与共享 Caddy 各自使用一条 Tunnel 路由。生产配置和路径回滚步骤见 [生产清单](production-checklist.md)。
 
 在 Cloudflare Zero Trust 为 AI Origin 域名创建 Self-hosted Access Application：
 

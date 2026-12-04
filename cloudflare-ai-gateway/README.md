@@ -1,15 +1,14 @@
 # SNN Cloudflare AI Gateway
 
-> **当前状态：不在生产请求路径中。**
-> 生产 AI 链路为 `api.snnai.cn` → Tunnel → ai-node 直连，不经过本 Worker。
-> 保留作为未来可选的限流/校验层。
+`snn-ai-gateway` 在 `api.snnai.cn` 上处理 SNN 聊天、Agent 和 `/internal` 拦截。`/v1`、Hermes、登录和 WebSocket 继续走原有的 Caddy 服务。
 
-这是独立的 Cloudflare Worker，只暴露网站需要的两个接口：
+网站使用以下入口。
 
 ```text
 GET  /api/ai/status
 POST /api/ai/chat
 POST /api/ai/chat/stream
+/api/agent/*  按方法和路径放行 catalog、sessions、runs、files 和 uploads
 ```
 
 它不会运行模型、保存聊天历史或代理任意路径。它将请求转发到受到 Cloudflare Access 保护的 AI Origin，再由同学电脑的 SNN AI Node 调用本机 Qwen Runtime。
@@ -20,10 +19,10 @@ POST /api/ai/chat/stream
 
 在部署前修改 `wrangler.jsonc` 中的公开变量：
 
-- `AI_ORIGIN_URL`：内部 Origin，例如 `https://ai-origin.example.com`
-- `ALLOWED_ORIGINS`：正式网站域名与本地开发域名的逗号分隔列表
+- `AI_ORIGIN_URL` 在生产中为 `https://ai-origin.snnai.cn`。
+- `ALLOWED_ORIGINS` 在生产中仅包含 `https://snnai.cn`。
 - `MAX_CHAT_BODY_BYTES`：默认 65536
-- Rate Limit `namespace_id`：必须替换为当前 Cloudflare Account 内唯一的正整数
+- 本账号的写入和读取限流分别使用命名空间 `878711` 和 `878712`。
 
 通过 Cloudflare Dashboard 或 Wrangler Secret 保存下面两个 Secret，绝不提交它们：
 
@@ -36,8 +35,8 @@ Worker 会用这两个值作为 `CF-Access-Client-Id` 与 `CF-Access-Client-Secr
 
 ## Rate Limit
 
-- Chat：每个客户端 IP 10 次 / 60 秒
-- Status：每个客户端 IP 60 次 / 60 秒
+- 聊天与 Agent 写操作按客户端 IP 合计每 60 秒 10 次。
+- 状态与 Agent 读取按客户端 IP 合计每 60 秒 60 次。上传分片另用独立计数，每 60 秒 60 次。
 
 Rate Limit Binding 是 Cloudflare 原生能力；本地单元测试只 Mock Binding，不能替代 Cloudflare 平台的真实限流验证。Cloudflare 的 Rate Limiting API 是按 Cloudflare location 生效、最终一致的防护层，不应被当作精确计费系统。
 
@@ -47,11 +46,8 @@ Rate Limit Binding 是 Cloudflare 原生能力；本地单元测试只 Mock Bind
 npm run test:ai-gateway
 ```
 
-部署前还应完成：
+## 生产回源与演练
 
-1. 在 Cloudflare Dashboard 创建受保护的 `ai-origin.example.com` Access Application。
-2. 创建只给 Gateway 使用的 Service Token，并为该应用配置 `Service Auth` 策略。
-3. 在同学模型电脑的 cloudflared Tunnel 中，将 `ai-origin.example.com` 指向 `http://127.0.0.1:8787`。
-4. 设置两个 Worker Secret，再部署 Worker。
+`SNN AI Origin` 的 `Service Auth` 策略仅允许 `snn-ai-gateway-origin`。Tunnel 将 `^/api/(ai|agent)(/.*)?$` 转发到 AI11 的 `127.0.0.1:8877`。匿名访问私有状态接口应返回 403。
 
-不要把正式网站、浏览器或 Qwen Runtime 直接指向 AI Origin；所有 AI 请求必须经过 Gateway。
+`workers.dev` 演练地址与公开路径使用同一个 Worker 版本。为单独演练候选版本，可用 Wrangler 上传版本并使用其版本预览 URL。凭据轮换后核对活动部署版本，再检查状态、SSE 和 Agent 会话。生产路由与回滚步骤见 [生产清单](../docs/production-checklist.md)。

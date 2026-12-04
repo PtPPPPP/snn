@@ -1,4 +1,5 @@
 import { normalizeThinking, normalizeWebSearch, validateMessages } from "../../shared/ai-validation.mjs";
+import { FILE_LIMITS } from "../../ai-node/src/agent/documents/file-limits.mjs";
 
 const SESSION_ID_SEG = "snn-agent-[a-z0-9-]{8,80}";
 const RUN_ID_SEG = "snn-run-[a-z0-9-]{8,80}";
@@ -14,9 +15,9 @@ const AGENT_ROUTE_PATTERNS = [
   { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files$`), methods: { GET: "read", POST: "upload" } },
   { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files/${FILE_ID_SEG}$`), methods: { GET: "download", DELETE: "mutate" } },
   { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files/${FILE_ID_SEG}/preview$`), methods: { GET: "read" } },
-  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files/${FILE_ID_SEG}/content$`), methods: { PUT: "mutate" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/files/${FILE_ID_SEG}/content$`), methods: { PUT: "edit" } },
   { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads$`), methods: { POST: "mutate" } },
-  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads/${UPLOAD_ID_SEG}/chunks/[0-9]+$`), methods: { PUT: "upload" } },
+  { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads/${UPLOAD_ID_SEG}/chunks/[0-9]+$`), methods: { PUT: "chunk" } },
   { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads/${UPLOAD_ID_SEG}/complete$`), methods: { POST: "mutate" } },
   { pattern: new RegExp(`^/api/agent/sessions/${SESSION_ID_SEG}/uploads/${UPLOAD_ID_SEG}$`), methods: { DELETE: "mutate" } },
 ];
@@ -50,7 +51,7 @@ function isAllowedOrigin(request, environment) {
   return { allowed: allowedOrigins(environment).includes(origin), origin, missing: false };
 }
 
-function corsHeaders(origin, { agent = false } = {}) {
+function corsHeaders(origin, { agent = false, credentials = agent } = {}) {
   if (!origin) {
     return {};
   }
@@ -61,16 +62,16 @@ function corsHeaders(origin, { agent = false } = {}) {
     "access-control-allow-headers": agent
       ? "content-type, x-snn-file-name, x-snn-file-content-type"
       : "content-type",
-    ...(agent ? { "access-control-allow-credentials": "true" } : {}),
+    ...(credentials ? { "access-control-allow-credentials": "true" } : {}),
     vary: "Origin",
   };
 }
 
-function jsonResponse(status, body, origin, { agent = false, extraHeaders } = {}) {
+function jsonResponse(status, body, origin, { agent = false, credentials = agent, extraHeaders } = {}) {
   const headers = new Headers({
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
-    ...corsHeaders(origin, { agent }),
+    ...corsHeaders(origin, { agent, credentials }),
   });
   appendExtraHeaders(headers, extraHeaders);
   return new Response(JSON.stringify(body), { status, headers });
@@ -102,12 +103,12 @@ function clientRateLimitKey(request) {
   return request.headers.get("cf-connecting-ip") || "unknown-client";
 }
 
-async function enforceRateLimit(binding, request) {
+async function enforceRateLimit(binding, request, prefix = "") {
   if (!binding || typeof binding.limit !== "function") {
     throw new Error("Rate limiting binding is not configured");
   }
 
-  const { success } = await binding.limit({ key: clientRateLimitKey(request) });
+  const { success } = await binding.limit({ key: prefix + clientRateLimitKey(request) });
   return success;
 }
 
@@ -145,6 +146,7 @@ async function fetchOrigin(fetchImpl, environment, path, init, externalSignal, {
   try {
     const response = await fetchImpl(originUrl(environment, path), {
       ...init,
+      redirect: "manual",
       headers: {
         ...originHeaders(environment),
         ...init.headers,
@@ -152,7 +154,8 @@ async function fetchOrigin(fetchImpl, environment, path, init, externalSignal, {
       signal: controller.signal,
     });
 
-    if (throwOnHttpError && !response.ok) {
+    if ((response.status >= 300 && response.status < 400) || (throwOnHttpError && !response.ok)) {
+      await response.body?.cancel();
       throw new OriginError("http", response.status);
     }
 
@@ -284,7 +287,16 @@ function projectCapabilities(rawCapabilities) {
   return out;
 }
 
-function collectAgentResponseHeaders(originResponse, origin) {
+function isOwnerCookie(cookie, name) {
+  return cookie.startsWith(name + "=") || cookie.startsWith("__Host-" + name + "=");
+}
+
+function agentSetCookies(headers, name) {
+  const values = typeof headers.getSetCookie === "function" ? headers.getSetCookie() : headers.getAll("Set-Cookie");
+  return values.filter(cookie => isOwnerCookie(cookie, name)).map(cookie => ["set-cookie", cookie]);
+}
+
+function collectAgentResponseHeaders(originResponse, origin, cookies) {
   const headers = new Headers({
     "cache-control": "no-store",
     ...corsHeaders(origin, { agent: true }),
@@ -293,23 +305,18 @@ function collectAgentResponseHeaders(originResponse, origin) {
     const val = originResponse.headers.get(name);
     if (val) headers.set(name, val);
   }
-  const setCookies = typeof originResponse.headers.getSetCookie === "function"
-    ? originResponse.headers.getSetCookie()
-    : originResponse.headers.get("set-cookie")
-      ? [originResponse.headers.get("set-cookie")]
-      : [];
-  for (const cookie of setCookies) {
-    headers.append("set-cookie", cookie);
-  }
+  appendExtraHeaders(headers, cookies);
   return headers;
 }
 
-function forwardAgentRequestHeaders(request) {
+function forwardAgentRequestHeaders(request, cookieName) {
   const headers = {};
-  for (const name of ["origin", "cookie", "content-type", "x-snn-file-name", "x-snn-file-content-type"]) {
+  for (const name of ["origin", "content-type", "x-snn-file-name", "x-snn-file-content-type"]) {
     const val = request.headers.get(name);
     if (val !== null) headers[name] = val;
   }
+  const owners = (request.headers.get("cookie") || "").split(";").map(part => part.trim()).filter(part => isOwnerCookie(part, cookieName));
+  if (owners.length) headers.cookie = owners.join("; ");
   return headers;
 }
 
@@ -318,9 +325,15 @@ function safeLog(logger, data) {
 }
 
 export async function handleRequest(request, environment, { fetchImpl = fetch, logger = console } = {}) {
+  const url = new URL(request.url);
+  // Worker route wildcards also match sibling names, e.g. /api/aircraft.
+  // Keep those on the shared host's original Tunnel, without private-origin credentials.
+  if (url.hostname === "api.snnai.cn" && /^\/(?:api\/(?:ai|agent)|internal)[A-Za-z0-9._~-]/.test(url.pathname)) {
+    return fetchImpl(request, { redirect: "manual" });
+  }
+
   const startedAt = Date.now();
   const id = requestId();
-  const url = new URL(request.url);
   const { allowed, origin, missing: originMissing } = isAllowedOrigin(request, environment);
   let responseStatus = 500;
   let originStatus = null;
@@ -355,19 +368,22 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
         return jsonResponse(responseStatus, { error: "Origin is not allowed", requestId: id }, null, { agent: true });
       }
 
-      const limiter = agentRoute.kind === "read" || agentRoute.kind === "download"
+      const isChunk = agentRoute.kind === "chunk";
+      const limiter = agentRoute.kind === "read" || agentRoute.kind === "download" || isChunk
         ? environment.AI_STATUS_RATE_LIMIT
         : environment.AI_CHAT_RATE_LIMIT;
-      const withinLimit = await enforceRateLimit(limiter, request);
+      // A 50 MiB upload needs 13 chunks. Keep their counter separate from chat and reads.
+      const withinLimit = await enforceRateLimit(limiter, request, isChunk ? "chunk:" : "");
       if (!withinLimit) {
         rateLimited = true;
         responseStatus = 429;
         return jsonResponse(responseStatus, { error: "Too many requests", requestId: id }, origin, { agent: true });
       }
 
-      const maxAgentBytes = agentRoute.kind === "upload"
+      let maxAgentBytes = agentRoute.kind === "upload" || isChunk
         ? parsePositiveInteger(environment.MAX_AGENT_UPLOAD_BODY_BYTES, 55_000_000)
         : parsePositiveInteger(environment.MAX_CHAT_BODY_BYTES, 65_536);
+      if (agentRoute.kind === "edit") maxAgentBytes = FILE_LIMITS.directTextEditMaxBytes + 4096;
 
       let bodyPayload;
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -385,24 +401,23 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
       }
 
       try {
+        const cookieName = environment.SNN_AGENT_PUBLIC_COOKIE_NAME || "snn_agent_owner";
         const originRequest = await fetchOrigin(
           fetchImpl,
           environment,
           url.pathname + url.search,
           {
             method: request.method,
-            headers: forwardAgentRequestHeaders(request),
+            headers: forwardAgentRequestHeaders(request, cookieName),
             ...(bodyPayload !== undefined ? { body: bodyPayload } : {}),
           },
           request.signal,
           { throwOnHttpError: false },
         );
         originStatus = originRequest.response.status;
+        const cookies = agentSetCookies(originRequest.response.headers, cookieName);
 
         if (agentRoute.kind === "stream" && originRequest.response.ok) {
-          const setCookies = typeof originRequest.response.headers.getSetCookie === "function"
-            ? originRequest.response.headers.getSetCookie().map((c) => ["set-cookie", c])
-            : [];
           responseStatus = 200;
           return sseResponse(
             streamWithIdleTimeout(
@@ -411,11 +426,11 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
               id,
             ),
             origin,
-            { agent: true, extraHeaders: setCookies },
+            { agent: true, extraHeaders: cookies },
           );
         }
 
-        const headers = collectAgentResponseHeaders(originRequest.response, origin);
+        const headers = collectAgentResponseHeaders(originRequest.response, origin, cookies);
         let responseBody = null;
         try {
           if (originStatus !== 204) {
@@ -443,7 +458,7 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
 
     if (request.method === "OPTIONS") {
       responseStatus = 204;
-      return new Response(null, { status: responseStatus, headers: corsHeaders(origin) });
+      return new Response(null, { status: responseStatus, headers: corsHeaders(origin, { credentials: isStatus }) });
     }
 
     if (isStatus && request.method === "GET") {
@@ -451,7 +466,7 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
       if (!withinLimit) {
         rateLimited = true;
         responseStatus = 429;
-        return jsonResponse(responseStatus, { error: "Too many requests", requestId: id }, origin);
+        return jsonResponse(responseStatus, { error: "Too many requests", requestId: id }, origin, { credentials: true });
       }
 
       try {
@@ -480,6 +495,7 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
               }
             : { online: false, model: null, status: "offline", capabilities: { thinking: false, webSearch: false } },
           origin,
+          { credentials: true },
         );
       } catch (error) {
         originStatus = error.status ?? null;
@@ -488,6 +504,7 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
           responseStatus,
           { online: false, model: null, status: "offline" },
           origin,
+          { credentials: true },
         );
       }
     }
