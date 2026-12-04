@@ -476,3 +476,79 @@ test("Workspace panel previews text read-only, escapes payloads, and isolates se
   await expect(page.getByRole("button", { name: "预览 notes.md" })).toHaveCount(0);
   await expect(panel).not.toContainText("hello preview");
 });
+
+test("Cross-origin Agent base URL overrides relative downloadUrl in file list and preview", async ({ page }) => {
+  const sessionId = "snn-agent-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const fileId = "snn-file-ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const crossOriginBase = "https://api.snnai.cn/api/agent";
+  const expectedUrl = `${crossOriginBase}/sessions/${sessionId}/files/${fileId}`;
+  const file = {
+    fileId,
+    originalName: "notes.md",
+    size: 11,
+    kind: "text",
+    downloadUrl: `/api/agent/sessions/${sessionId}/files/${fileId}`,
+  };
+
+  await page.addInitScript((base) => {
+    Object.defineProperty(window, "__SNN_AGENT_API_BASE_URL__", {
+      value: base,
+      writable: false,
+      configurable: true,
+    });
+  }, crossOriginBase);
+
+  await page.route("https://api.snnai.cn/api/ai/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        online: true,
+        model: "test",
+        status: "ready",
+        capabilities: { thinking: true, webSearch: false, agent: true },
+      }),
+    }),
+  );
+  await page.route("https://api.snnai.cn/api/agent/catalog", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({}) }),
+  );
+  await page.route("https://api.snnai.cn/api/agent/sessions", (route) => {
+    if (route.request().method() === "POST") {
+      return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ sessionId, status: "created" }) });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ sessions: [{ sessionId }] }) });
+  });
+  await page.route(`https://api.snnai.cn/api/agent/sessions/${sessionId}/files`, (route) => {
+    if (route.request().method() === "POST") {
+      return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ file }) });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ files: [file] }) });
+  });
+  await page.route(`https://api.snnai.cn/api/agent/sessions/${sessionId}/files/${fileId}/preview`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ fileId, name: "notes.md", mime: "text/markdown", size: 11, truncated: false, content: "hello cross" }),
+    }),
+  );
+
+  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("tab", { name: /Agent/ }).click();
+  await page.getByTestId("agent-file-input").setInputFiles({
+    name: "notes.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("hello cross"),
+  });
+
+  const panel = page.getByTestId("workspace-panel");
+  const listDownload = panel.getByRole("link", { name: "下载 notes.md" });
+  await expect(listDownload).toHaveAttribute("href", expectedUrl);
+  await expect(listDownload).toHaveAttribute("download", "notes.md");
+
+  await page.getByRole("button", { name: "预览 notes.md" }).click();
+  await expect(panel.locator("pre")).toContainText("hello cross");
+  const previewDownload = panel.getByRole("link", { name: "下载 notes.md" });
+  await expect(previewDownload).toHaveAttribute("href", expectedUrl);
+  await expect(previewDownload).toHaveAttribute("download", "notes.md");
+});

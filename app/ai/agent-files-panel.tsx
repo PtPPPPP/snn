@@ -196,7 +196,7 @@ export default function AgentWorkspacePanel({
   }
 
   const downloadHref = activePreview
-    ? activePreview.file.downloadUrl ?? (sessionId ? getAgentFileUrl(sessionId, activePreview.file.fileId) : undefined)
+    ? (sessionId ? getAgentFileUrl(sessionId, activePreview.file.fileId) : activePreview.file.downloadUrl)
     : undefined;
   const canEdit =
     activePreview?.status === "ready" &&
@@ -439,8 +439,8 @@ export default function AgentWorkspacePanel({
                       <button type="button" className={styles.agentFilesAttach} disabled={pendingIds.has(f.fileId)} onClick={() => onAttach(f)} aria-label={`附加 ${f.originalName}`}>
                         {pendingIds.has(f.fileId) ? "已附加" : "附加"}
                       </button>
-                      {f.downloadUrl || sessionId ? (
-                        <a className={styles.agentFilesDownload} href={f.downloadUrl ?? getAgentFileUrl(sessionId as string, f.fileId)} download={f.originalName} aria-label={`下载 ${f.originalName}`}>
+                      {sessionId || f.downloadUrl ? (
+                        <a className={styles.agentFilesDownload} href={sessionId ? getAgentFileUrl(sessionId, f.fileId) : f.downloadUrl} download={f.originalName} aria-label={`下载 ${f.originalName}`}>
                           下载
                         </a>
                       ) : null}
