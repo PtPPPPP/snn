@@ -172,3 +172,19 @@ test('newsAPI uses same-origin Cache API key and preserves stale snapshot when u
   assert.equal(body2.items.length, 1);
   assert.equal(body2.items[0].title, '大模型工程化新工具发布');
 });
+
+test('soft preview mode returns 200 with empty items when upstream fails without cache', async () => {
+  const handler = createNewsHandler({
+    fetchImpl: async () => new Response('down', { status: 503 }),
+  });
+
+  const strictRes = await handler(new Request('https://snnai.cn/api/news'));
+  assert.equal(strictRes.status, 503);
+
+  const softRes = await handler(new Request('https://snnai.cn/api/news?soft=1'));
+  assert.equal(softRes.status, 200);
+  const body = await softRes.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.error, 'UPSTREAM_UNAVAILABLE');
+  assert.deepEqual(body.items, []);
+});

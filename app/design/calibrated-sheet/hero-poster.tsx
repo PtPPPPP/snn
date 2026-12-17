@@ -67,7 +67,6 @@ export default function HeroPoster() {
       const score = w1 * x1 + w2 * x2;
       const predLabel: 0 | 1 = score >= 0 ? 1 : 0;
       const correct = predLabel === sample.label;
-      // Foot of perpendicular onto w1*x1 + w2*x2 = 0 (since ||w|| = 1)
       const footX1 = x1 - score * w1;
       const footX2 = x2 - score * w2;
       const [px, py] = toSvg(x1, x2);
@@ -187,7 +186,7 @@ export default function HeroPoster() {
 
   return (
     <section className={s.heroWrap} aria-label="SNN 首页">
-      {/* Editorial Header cleanly separated above the interactive stage */}
+      {/* Centered Apple-style Editorial Header */}
       <div className={s.heroIntro}>
         <p className={s.heroEyebrow}>SNN 学生科技社团</p>
         <h1 className={s.displayWord}>
@@ -198,24 +197,21 @@ export default function HeroPoster() {
         </p>
         <div className={s.heroCtaRow}>
           <IntentLink href="/learn/neural-networks" className={s.btnPrimary}>
-            进入神经网络课 →
+            进入神经网络课
           </IntentLink>
-          <IntentLink href="/play/rocket" className={s.btnTinted}>
-            火箭回收实验
+          <IntentLink href="/news" className={s.btnLink}>
+            科技资讯 ›
           </IntentLink>
-          <IntentLink href="/ai" className={s.btnTinted}>
+          <IntentLink href="/ai" className={s.btnLink}>
             SNN AI 工作台
           </IntentLink>
         </div>
       </div>
 
-      {/* Signature Interactive Stage Card */}
+      {/* Lightweight Interactive Classification Card */}
       <div className={s.poster}>
         <div className={s.posterTopMeta}>
-          <div className={s.posterHeadCopy}>
-            <span className={s.posterTag}>线性分类边界 · 交互实验</span>
-            <span className={s.posterSubTag}>坐标范围 (x₁, x₂) ∈ [-1, 1]</span>
-          </div>
+          <span className={s.posterHint}>拖动直线，试着把红绿两组点分开</span>
 
           <button
             type="button"
@@ -286,11 +282,11 @@ export default function HeroPoster() {
             <polygon points={posPoly} fill="var(--sheet-pos-tint)" />
             <polygon points={negPoly} fill="var(--sheet-neg-tint)" />
 
-            <g className={s.entranceAxis} stroke="var(--sheet-rule)" strokeWidth="1">
-              <line x1="120" y1={CY} x2="880" y2={CY} />
-              <line x1={CX} y1="24" x2={CX} y2="416" />
-              <line x1={CX - 7} y1={CY} x2={CX + 7} y2={CY} stroke="var(--sheet-ink)" strokeWidth="1.2" />
-              <line x1={CX} y1={CY - 7} x2={CX} y2={CY + 7} stroke="var(--sheet-ink)" strokeWidth="1.2" />
+            <g className={s.entranceAxis} stroke="var(--sheet-rule)" strokeWidth="1" opacity="0.55">
+              <line x1="140" y1={CY} x2="860" y2={CY} />
+              <line x1={CX} y1="28" x2={CX} y2="412" />
+              <line x1={CX - 6} y1={CY} x2={CX + 6} y2={CY} stroke="var(--sheet-ink)" strokeWidth="1.1" />
+              <line x1={CX} y1={CY - 6} x2={CX} y2={CY + 6} stroke="var(--sheet-ink)" strokeWidth="1.1" />
             </g>
 
             <text
@@ -312,9 +308,9 @@ export default function HeroPoster() {
                   x2={item.fx}
                   y2={item.fy}
                   stroke="var(--opening-class-0)"
-                  strokeWidth="1.4"
+                  strokeWidth="1.35"
                   strokeDasharray="4 4"
-                  opacity="0.85"
+                  opacity="0.78"
                 />
               ) : null,
             )}
@@ -418,38 +414,38 @@ export default function HeroPoster() {
               <circle
                 cx={hAx}
                 cy={hAy}
-                r="11"
+                r="10"
                 fill="var(--sheet-paper)"
                 stroke={solved ? 'var(--opening-class-1)' : 'var(--accent)'}
                 strokeWidth={dragging ? '2.4' : '1.8'}
               />
-              <circle cx={hAx} cy={hAy} r="3" fill={solved ? 'var(--opening-class-1)' : 'var(--accent)'} />
+              <circle cx={hAx} cy={hAy} r="2.8" fill={solved ? 'var(--opening-class-1)' : 'var(--accent)'} />
 
               <circle cx={hBx} cy={hBy} r="24" fill="transparent" />
               <circle
                 cx={hBx}
                 cy={hBy}
-                r="11"
+                r="10"
                 fill="var(--sheet-paper)"
                 stroke={solved ? 'var(--opening-class-1)' : 'var(--accent)'}
                 strokeWidth={dragging ? '2.4' : '1.8'}
               />
-              <circle cx={hBx} cy={hBy} r="3" fill={solved ? 'var(--opening-class-1)' : 'var(--accent)'} />
+              <circle cx={hBx} cy={hBy} r="2.8" fill={solved ? 'var(--opening-class-1)' : 'var(--accent)'} />
 
-              <g transform={`translate(${hAx + 16}, ${hAy + 6})`}>
+              <g transform={`translate(${hAx + 15}, ${hAy + 6})`}>
                 <rect
                   x="0"
-                  y="-14"
-                  width={dragging ? 78 : 88}
-                  height="24"
-                  rx="12"
+                  y="-13"
+                  width={dragging ? 76 : 82}
+                  height="23"
+                  rx="11.5"
                   fill="var(--sheet-paper)"
-                  stroke="var(--sheet-rule)"
+                  stroke="var(--border-subtle)"
                 />
                 <text
-                  x="11"
+                  x="10"
                   y="2"
-                  fill="var(--sheet-ink)"
+                  fill="var(--sheet-muted)"
                   fontSize="11"
                   fontFamily="var(--snn-font-body)"
                 >
@@ -460,7 +456,7 @@ export default function HeroPoster() {
           </svg>
         </div>
 
-        {/* Live calculation & Apple segmented controls */}
+        {/* Whisper-quiet control bar */}
         <div className={s.posterControls}>
           <div className={s.readoutCluster}>
             <span className={s.statusBadge} data-solved={solved ? 'true' : 'false'}>
@@ -490,11 +486,11 @@ export default function HeroPoster() {
                 “只靠绕中心旋转就够了——如果两组点都在中心同一侧呢？”
               </p>
               <div className={s.solvedActions}>
-                <IntentLink href="/learn/neural-networks#classification-demo" className={s.btnPrimary}>
-                  带着问题进第 01 课 →
+                <IntentLink href="/learn/neural-networks#classification-demo" className={s.btnLink}>
+                  带着问题进第 01 课 ›
                 </IntentLink>
-                <IntentLink href="/play/rocket" className={s.btnGhost}>
-                  试试火箭回收 →
+                <IntentLink href="/play/rocket" className={s.btnLink}>
+                  试试火箭回收 ›
                 </IntentLink>
               </div>
             </div>

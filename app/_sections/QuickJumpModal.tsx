@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import s from './QuickJumpModal.module.css';
 
 const QUICK_JUMP_ITEMS = [
+  { group: '前沿资讯', title: '科技资讯 · AI / 机器人 / 芯片速览', href: '/news', meta: '/news' },
   { group: '核心实验', title: '神经网络学习笔记（15 节交互长文）', href: '/learn/neural-networks', meta: '/learn/neural-networks' },
   { group: '核心实验', title: '火箭回收 · 人机同场挑战', href: '/play/rocket', meta: '/play/rocket' },
   { group: '核心实验', title: '火箭推理 · Energy PPO 神经激活', href: '/play/rocket/explain', meta: '/play/rocket/explain' },
   { group: '核心实验', title: '火箭训练 · Actor-Critic 梯度更新', href: '/play/rocket/train', meta: '/play/rocket/train' },
-  { group: '工作台与资讯', title: 'SNN AI · 对话与代码工作台', href: '/ai', meta: '/ai' },
-  { group: '工作台与资讯', title: '科技资讯 · AI / 机器人 / 芯片速览', href: '/news', meta: '/news' },
+  { group: '工作台', title: 'SNN AI · 对话与代码工作台', href: '/ai', meta: '/ai' },
   { group: '社团与招新', title: '参加 SNN 入社笔试', href: '/join/interview', meta: '/join/interview' },
 ];
 

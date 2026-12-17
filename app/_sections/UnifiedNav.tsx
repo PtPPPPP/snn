@@ -9,6 +9,7 @@ import s from './UnifiedNav.module.css';
 const QuickJumpModal=lazy(()=>import('./QuickJumpModal'));
 
 const links=[
+ ['/news','资讯'],
  ['/learn/neural-networks','学习'],
  ['/play/rocket','实验'],
  ['/ai','工作台'],
@@ -103,6 +104,43 @@ export function Nav(){
   };
  },[lab,path,visitedLabs]);
 
+ useEffect(()=>{
+  const outside=(e:PointerEvent)=>{if(menu.current?.open && e.target instanceof Node && !shell.current?.contains(e.target))closeMenu();};
+  const escape=(e:KeyboardEvent)=>{
+   if(e.key==='Escape'){
+    if(quickOpen)return;
+    if(menu.current?.open){closeMenu();menu.current.querySelector('summary')?.focus();}
+   }
+  };
+  const restored=(e:PageTransitionEvent)=>{if(e.persisted)closeMenu();};
+  document.addEventListener('pointerdown',outside);
+  document.addEventListener('keydown',escape);
+  window.addEventListener('pageshow',restored);
+  return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);window.removeEventListener('pageshow',restored);};
+ },[quickOpen]);
+
+ useEffect(()=>{
+  const onKeyDown=(event:KeyboardEvent)=>{
+   const target=event.target as HTMLElement|null;
+   const inEditable=Boolean(target&&(target.tagName==='INPUT'||target.tagName==='TEXTAREA'||target.tagName==='SELECT'||target.isContentEditable));
+   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
+    event.preventDefault();
+    closeMenu();
+    setQuickOpen((prev)=>!prev);
+    return;
+   }
+   if(!inEditable&&event.key==='/'){
+    event.preventDefault();
+    closeMenu();
+    setQuickOpen(true);
+   }
+  };
+  window.addEventListener('keydown',onKeyDown);
+  return()=>window.removeEventListener('keydown',onKeyDown);
+ },[]);
+
+ if(path.startsWith('/design/calibrated-sheet'))return null;
+
  const isMember=visitedLabs.length>0;
  const latestLab=isMember?visitedLabs[visitedLabs.length-1]:'/join/interview';
  const contextLabel=isMember?`继续：${LAB_RESUME_LABELS[latestLab]??'实验'}`:'参加入社笔试';
@@ -127,7 +165,6 @@ export function Nav(){
        :path===href;
      return <IntentLink href={href} key={href} aria-current={active?'page':undefined} onClick={closeMenu}>{label}</IntentLink>;
     })}
-    <IntentLink href="/news" className={s.mobileExtra} aria-current={path==='/news'?'page':undefined} onClick={closeMenu}>资讯</IntentLink>
     <IntentLink href={latestLab} className={s.mobileExtra} aria-current={path===latestLab?'page':undefined} onClick={closeMenu}>{contextLabel}</IntentLink>
    </nav>
 

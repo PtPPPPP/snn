@@ -231,6 +231,7 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
     }
 
     const headOnly = request.method === 'HEAD';
+    const soft = new URL(request.url).searchParams.get('soft') === '1';
     const currentNow = now();
     const cacheKey = new URL('/__snn_cache/api/news/v1', request.url).toString();
     const existing = await resolveBestSnapshot(cacheKey);
@@ -260,7 +261,7 @@ export function createNewsHandler(options: NewsHandlerOptions = {}) {
           stale: false,
           items: [],
         },
-        503,
+        soft ? 200 : 503,
         'ERROR',
         'no-store',
         headOnly,

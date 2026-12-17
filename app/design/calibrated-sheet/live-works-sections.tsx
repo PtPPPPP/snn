@@ -25,6 +25,30 @@ type RocketSim = {
   result: string | null;
 };
 
+type NewsTopic = 'ai' | 'robotics' | 'chips' | 'devtools';
+
+type NewsPreviewItem = {
+  id: string;
+  title: string;
+  url: string;
+  publishedAt: string;
+  author: string;
+  summary: string;
+  topics: NewsTopic[];
+};
+
+type NewsPreviewState =
+  | { status: 'loading' }
+  | { status: 'ready'; items: NewsPreviewItem[]; updatedAt: string | null }
+  | { status: 'fallback' };
+
+const TOPIC_LABELS: Record<NewsTopic, string> = {
+  ai: 'AI',
+  robotics: '机器人',
+  chips: '芯片',
+  devtools: '开发工具',
+};
+
 const ACTIVITY_LABELS = ['技术分享', '项目冲刺', '开放交流'];
 
 const COURSE_MILESTONES = [
@@ -34,6 +58,29 @@ const COURSE_MILESTONES = [
   { num: '第 11 课', label: '线性模型的局限', href: '/learn/neural-networks#linear-limit' },
   { num: '第 13 课', label: '用 ReLU 折出曲线', href: '/learn/neural-networks#nonlinear-space' },
 ];
+
+function formatNewsDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function formatNewsTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
 
 function simulateEnergyPpo(model: Policy, physics: PhysicsMod): RocketSim {
   let state = physics.initialState(50);
@@ -93,6 +140,7 @@ export default function LiveWorksSections({
 }) {
   const [sim, setSim] = useState<RocketSim | null>(null);
   const [rocketError, setRocketError] = useState('');
+  const [newsState, setNewsState] = useState<NewsPreviewState>({ status: 'loading' });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,6 +159,38 @@ export default function LiveWorksSections({
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return;
         setRocketError('Energy PPO 模型权重未能加载，可点击下方按钮进入完整火箭实验室重试。');
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/news?soft=1', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('news unavailable');
+        const payload = (await res.json()) as {
+          ok?: boolean;
+          updatedAt?: string | null;
+          items?: NewsPreviewItem[];
+        };
+        if (controller.signal.aborted) return;
+        if (payload?.ok && Array.isArray(payload.items) && payload.items.length > 0) {
+          setNewsState({
+            status: 'ready',
+            items: payload.items.slice(0, 4),
+            updatedAt: payload.updatedAt ?? null,
+          });
+        } else {
+          setNewsState({ status: 'fallback' });
+        }
+      })
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setNewsState({ status: 'fallback' });
       });
     return () => controller.abort();
   }, []);
@@ -143,7 +223,94 @@ export default function LiveWorksSections({
 
   return (
     <div className={s.mainWrap} style={includeFooter ? undefined : { paddingBottom: 0 }}>
-      {/* 正在运行的现场 */}
+      {/* 1. 科技资讯精选（首屏下方最高优先级板块） */}
+      <section className={s.section} id="news-briefing" aria-labelledby="news-briefing-title">
+        <div className={s.sectionHead}>
+          <div>
+            <span className={s.sectionCode}>科技资讯</span>
+            <h2 id="news-briefing-title">前沿动态，每日速览</h2>
+          </div>
+          <IntentLink href="/news" className={s.sectionLink}>
+            查看全部资讯 ›
+          </IntentLink>
+        </div>
+
+        <div className={s.newsCard}>
+          {newsState.status === 'loading' && (
+            <div className={s.newsSkeletonList} aria-label="正在读取近期科技资讯">
+              {[0, 1, 2].map((key) => (
+                <div key={key} className={s.newsSkeletonRow}>
+                  <span className={s.skeletonShort} />
+                  <span className={s.skeletonTitle} />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {newsState.status === 'ready' && (
+            <>
+              <div className={s.newsList}>
+                {newsState.items.map((item) => (
+                  <a
+                    key={item.id}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={s.newsRow}
+                  >
+                    <div className={s.newsRowMain}>
+                      <div className={s.newsMeta}>
+                        <span>{item.author}</span>
+                        {formatNewsDate(item.publishedAt) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <time dateTime={item.publishedAt}>{formatNewsDate(item.publishedAt)}</time>
+                          </>
+                        )}
+                        {item.topics.length > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className={s.newsTopicText}>
+                              {item.topics.map((t) => TOPIC_LABELS[t]).join(' / ')}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <h3>{item.title}</h3>
+                      {item.summary && <p>{item.summary}</p>}
+                    </div>
+                    <span className={s.newsRowAction} aria-hidden="true">
+                      阅读 ›
+                    </span>
+                  </a>
+                ))}
+              </div>
+              <div className={s.newsCardFooter}>
+                <span className={s.newsUpdated}>
+                  {newsState.updatedAt ? `更新于 ${formatNewsTime(newsState.updatedAt)}` : '精选订阅实时同步'}
+                </span>
+                <IntentLink href="/news" className={s.btnLink}>
+                  按 AI / 机器人 / 芯片 / 开发工具筛选 ›
+                </IntentLink>
+              </div>
+            </>
+          )}
+
+          {newsState.status === 'fallback' && (
+            <div className={s.newsFallback}>
+              <div>
+                <h3>聚焦 AI、机器人、芯片与开发工具的每日精选报道</h3>
+                <p>从 Elsewhere 公开订阅自动去重筛选，按技术主题归类，适合社团成员快速浏览行业进展。</p>
+              </div>
+              <IntentLink href="/news" className={s.btnPrimary}>
+                进入科技资讯 →
+              </IntentLink>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 2. 正在运行的现场 */}
       <section className={s.section} id="learning-lab" aria-labelledby="live-works-title">
         <div className={s.sectionHead}>
           <div>
@@ -159,11 +326,11 @@ export default function LiveWorksSections({
           {/* Left: Rocket PPO simulation card */}
           <div className={s.liveCard}>
             <div className={s.paneHeader}>
-              <h3>火箭回收 · 人与 Energy PPO 同场</h3>
-              <span className={s.metaPill}>50m 初始高度</span>
+              <h3>火箭回收 · Energy PPO</h3>
+              <span className={s.subtleMeta}>50m 初始高度</span>
             </div>
 
-            <div className={s.rocketCanvasBox}>
+            <div className={s.rocketStage}>
               {rocketError ? (
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--sheet-muted)' }}>{rocketError}</p>
               ) : !sim || !trajectory ? (
@@ -264,11 +431,11 @@ export default function LiveWorksSections({
               <IntentLink href="/play/rocket" className={s.btnPrimary}>
                 接管油门挑战 AI →
               </IntentLink>
-              <IntentLink href="/play/rocket/explain" className={s.btnGhost}>
-                看 128 神经元推理
+              <IntentLink href="/play/rocket/explain" className={s.btnLink}>
+                看 128 神经元推理 ›
               </IntentLink>
-              <IntentLink href="/play/rocket/train" className={s.btnGhost}>
-                看网络训练梯度
+              <IntentLink href="/play/rocket/train" className={s.btnLink}>
+                看网络训练梯度 ›
               </IntentLink>
             </div>
           </div>
@@ -277,10 +444,10 @@ export default function LiveWorksSections({
           <div className={s.liveCard}>
             <div className={s.paneHeader}>
               <h3>SNN AI · 学习与工程工作台</h3>
-              <span className={s.aiStatusChip}>流式对话 · 本地历史</span>
+              <span className={s.subtleMeta}>流式对话 · 本地历史</span>
             </div>
 
-            <div className={s.aiSlice}>
+            <div className={s.aiStage}>
               <span className={s.aiOverline}>带着实验快照直接提问</span>
               <div className={s.aiPromptBox}>
                 “当前线性模型旋转在 +12°，样本 3 和 6 的分数符号刚翻转，但无论怎么转都没法把第 06 节这组同侧点分开——为什么只绕中心转不够？”
@@ -294,8 +461,8 @@ export default function LiveWorksSections({
               <IntentLink href="/ai" className={s.btnPrimary}>
                 打开 SNN AI 工作台 ↗
               </IntentLink>
-              <IntentLink href="/news" className={s.btnGhost}>
-                科技资讯
+              <IntentLink href="/news" className={s.btnLink}>
+                科技资讯 ›
               </IntentLink>
             </div>
           </div>
@@ -306,13 +473,13 @@ export default function LiveWorksSections({
           {COURSE_MILESTONES.map((item) => (
             <IntentLink key={item.num} href={item.href}>
               <span>{item.num}</span>
-              <strong>{item.label} →</strong>
+              <strong>{item.label} ›</strong>
             </IntentLink>
           ))}
         </nav>
       </section>
 
-      {/* 社团节奏与加入 */}
+      {/* 3. 社团节奏与加入 */}
       <section className={s.section} id="activities" aria-labelledby="cadence-join-title">
         <div className={s.sectionHead}>
           <div>
@@ -341,8 +508,8 @@ export default function LiveWorksSections({
               <IntentLink href="/join/interview" className={s.btnPrimary}>
                 参加入社笔试 →
               </IntentLink>
-              <IntentLink href="/learn/neural-networks" className={s.btnGhost}>
-                先看神经网络笔记
+              <IntentLink href="/learn/neural-networks" className={s.btnLink}>
+                先看神经网络笔记 ›
               </IntentLink>
             </div>
           </div>

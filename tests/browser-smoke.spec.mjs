@@ -28,7 +28,7 @@ for (const [name, viewport] of viewports) {
     await expect(page.locator('#join a[href="/join/interview"]')).toBeVisible();
     await expect(page.locator('#learning-lab a[href="/ai"]')).toBeVisible();
     await expect(page.locator('#learning-lab a[href="/news"]')).toBeVisible();
-    for (const section of ["learning-lab", "activities", "join"]) {
+    for (const section of ["news-briefing", "learning-lab", "activities", "join"]) {
       await expect(page.locator(`#${section}`)).toBeVisible();
       await expect(page.locator(`#${section} h2`).first()).toBeVisible();
     }
@@ -37,6 +37,7 @@ for (const [name, viewport] of viewports) {
     await expect(page.locator("footer")).toBeVisible();
     if (viewport.width > 860) {
       await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "资讯", exact: true })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "工作台", exact: true })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "项目", exact: true })).toHaveCount(0);
     }
