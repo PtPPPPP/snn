@@ -458,3 +458,136 @@ test("readFile retries transparently when concurrent save replaces the backing b
   assert.equal(result.file.size, Buffer.byteLength("version-two-consistent", "utf8"));
   assert.equal(result.file.sha256, createHash("sha256").update("version-two-consistent").digest("hex"));
 });
+
+test("committed write returns success when lock cleanup hits transient or persistent EBUSY, recovers across instances, and protects live locks", async (t) => {
+  const manager = new WorkspaceManager();
+
+  // 1. Transient EBUSY on first lock rm: finite retry cleans up and same-process uploads continue
+  const rootTransient = await mkdtemp(join(tmpdir(), "snn-lock-retry-"));
+  t.after(() => rm(rootTransient, { recursive: true, force: true }));
+  const wsTransient = await manager.register(rootTransient, { id: "snn-workspace-lock-retry" });
+  let failFirstLockRm = true;
+  const svcRetry = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    lockRetryMs: 5,
+    lockReleaseRetries: 3,
+    io: {
+      rm: async (targetPath, opts) => {
+        if (failFirstLockRm && String(targetPath).endsWith(".snn-workspace-manifest.lock")) {
+          failFirstLockRm = false;
+          throw Object.assign(new Error("resource busy"), { code: "EBUSY" });
+        }
+        return rm(targetPath, opts);
+      },
+    },
+  });
+  const transientFile = await svcRetry.ingest({ workspaceId: wsTransient.id, originalName: "retry.txt", body: body("RETRY_OK") });
+  assert.equal(transientFile.originalName, "retry.txt");
+  await assert.rejects(() => stat(join(rootTransient, ".snn-workspace-manifest.lock")), { code: "ENOENT" });
+  const followUp = await svcRetry.ingest({ workspaceId: wsTransient.id, originalName: "next.txt", body: body("NEXT_OK") });
+  assert.equal((await svcRetry.list(wsTransient.id)).length, 2);
+  assert.equal((await svcRetry.readFile({ workspaceId: wsTransient.id, fileId: followUp.fileId })).bytes.toString("utf8"), "NEXT_OK");
+
+  // 2. Persistent EBUSY on lock rm after commit: upload succeeds with diagnostic, same & second instance recover (even after +1h)
+  const rootPersist = await mkdtemp(join(tmpdir(), "snn-lock-persist-"));
+  t.after(() => rm(rootPersist, { recursive: true, force: true }));
+  const wsPersist = await manager.register(rootPersist, { id: "snn-workspace-lock-persist" });
+  let blockLockRm = true;
+  let offsetMs = 0;
+  const clock = () => Date.now() + offsetMs;
+  const diagnostics = [];
+  const svcPersist = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    lockRetryMs: 5,
+    lockReleaseRetries: 2,
+    now: clock,
+    onDiagnostic: (d) => diagnostics.push(d),
+    io: {
+      rm: async (targetPath, opts) => {
+        if (blockLockRm && String(targetPath).endsWith(".snn-workspace-manifest.lock")) {
+          throw Object.assign(new Error("resource busy"), { code: "EBUSY" });
+        }
+        return rm(targetPath, opts);
+      },
+    },
+  });
+
+  const committed = await svcPersist.ingest({ workspaceId: wsPersist.id, originalName: "committed.txt", body: body("COMMITTED_BODY") });
+  assert.equal(committed.originalName, "committed.txt");
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].kind, "lock_release_failed");
+  assert.equal(diagnostics[0].committed, true);
+  assert.equal(diagnostics[0].code, "EBUSY");
+  assert.deepEqual((await svcPersist.list(wsPersist.id)).map((f) => f.originalName), ["committed.txt"]);
+
+  // Lock dir and owner.json still exist with releasedAt marker; second instance recovers immediately & after +1 hour
+  const persistOwner = JSON.parse(await readFile(join(rootPersist, ".snn-workspace-manifest.lock", "owner.json"), "utf8"));
+  assert.equal(typeof persistOwner.releasedAt, "number");
+
+  blockLockRm = false;
+  const sameInstanceNext = await svcPersist.ingest({ workspaceId: wsPersist.id, originalName: "same-proc.txt", body: body("SAME_PROC") });
+  assert.equal(sameInstanceNext.originalName, "same-proc.txt");
+
+  // Re-create released-but-stuck scenario and advance clock 1 hour for a second service instance
+  blockLockRm = true;
+  await svcPersist.ingest({ workspaceId: wsPersist.id, originalName: "stuck-again.txt", body: body("STUCK_AGAIN") });
+  blockLockRm = false;
+  offsetMs += 60 * 60 * 1000;
+  const secondInstance = new FileIngestionService({ workspaceManager: manager, maxUploadBytes: 4096, now: clock, lockTimeoutMs: 200, lockRetryMs: 10 });
+  const recovered = await secondInstance.ingest({ workspaceId: wsPersist.id, originalName: "second-inst.txt", body: body("SECOND_INST") });
+  assert.equal(recovered.originalName, "second-inst.txt");
+  assert.equal((await secondInstance.list(wsPersist.id)).length, 4);
+
+  // 3. Other live process lock (pid != process.pid, isPidAlive=true, no releasedAt) stays protected even after +1 hour
+  const rootOtherPid = await mkdtemp(join(tmpdir(), "snn-lock-other-pid-"));
+  t.after(() => rm(rootOtherPid, { recursive: true, force: true }));
+  const wsOtherPid = await manager.register(rootOtherPid, { id: "snn-workspace-lock-other-pid" });
+  const otherLockDir = join(rootOtherPid, ".snn-workspace-manifest.lock");
+  await mkdir(otherLockDir);
+  const createdAt = clock();
+  await writeFile(join(otherLockDir, "owner.json"), JSON.stringify({ token: "other-proc-live", pid: process.pid + 10_000, createdAt, heartbeatAt: createdAt }));
+  offsetMs += 60 * 60 * 1000;
+  const svcOther = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    now: clock,
+    lockTimeoutMs: 60,
+    lockRetryMs: 10,
+    isPidAlive: () => true,
+  });
+  await assert.rejects(() => svcOther.ingest({ workspaceId: wsOtherPid.id, originalName: "blocked.txt", body: body("NO") }), (e) => e.code === "AGENT_FILE_BUSY");
+  const untouchedOwner = JSON.parse(await readFile(join(otherLockDir, "owner.json"), "utf8"));
+  assert.equal(untouchedOwner.token, "other-proc-live");
+
+  // 4. Old holder whose lock was replaced during release must never delete the new holder's lock
+  const rootOldHolder = await mkdtemp(join(tmpdir(), "snn-lock-old-holder-"));
+  t.after(() => rm(rootOldHolder, { recursive: true, force: true }));
+  const wsOldHolder = await manager.register(rootOldHolder, { id: "snn-workspace-lock-old-holder" });
+  const oldLockDir = join(rootOldHolder, ".snn-workspace-manifest.lock");
+  let stealOnFirstReleaseRm = true;
+  const svcOld = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    lockRetryMs: 5,
+    lockReleaseRetries: 2,
+    io: {
+      rm: async (targetPath, opts) => {
+        if (stealOnFirstReleaseRm && String(targetPath).endsWith(".snn-workspace-manifest.lock")) {
+          stealOnFirstReleaseRm = false;
+          // Simulate external replacement with a new holder's lock right as rm runs
+          await rm(oldLockDir, { recursive: true, force: true });
+          await mkdir(oldLockDir);
+          await writeFile(join(oldLockDir, "owner.json"), JSON.stringify({ token: "new-holder-token", pid: process.pid + 20_000, createdAt: Date.now() }));
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        }
+        return rm(targetPath, opts);
+      },
+    },
+  });
+  const oldRes = await svcOld.ingest({ workspaceId: wsOldHolder.id, originalName: "old.txt", body: body("OLD_OK") });
+  assert.equal(oldRes.originalName, "old.txt");
+  const newOwnerPreserved = JSON.parse(await readFile(join(oldLockDir, "owner.json"), "utf8"));
+  assert.equal(newOwnerPreserved.token, "new-holder-token");
+});

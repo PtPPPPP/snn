@@ -41,6 +41,9 @@ for (const [name, viewport] of viewports) {
       await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "工作台", exact: true })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "项目", exact: true })).toHaveCount(0);
     }
+    // Both async sections above the link change its document position as they load.
+    await expect(page.getByLabel("正在读取近期科技资讯")).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByRole("img", { name: /Energy PPO 50 米着陆真实轨迹/ })).toBeVisible();
     const actionLink = page.locator("#learning-lab a").first();
     const beforeHover = await actionLink.evaluate((element) => {
       const rect = element.getBoundingClientRect();
@@ -383,21 +386,21 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     });
     expect(lastFocusedInside).toBe(true);
 
-    // Tab wraps back to input, then to ESC button
+    // Tab wraps back to input, then to 取消 button
     await page.keyboard.press("Tab");
     await expect(input).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(dialog.getByRole("button", { name: "ESC" })).toBeFocused();
+    await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
 
     // Escape closes and restores focus to trigger
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
 
-    // Clicking ESC button closes and restores focus
+    // Clicking 取消 button closes and restores focus
     await trigger.click();
     await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "ESC" }).click();
+    await dialog.getByRole("button", { name: "取消" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
 
@@ -476,4 +479,129 @@ test("AI chat enforces outbound context window across 13+ rounds, keeps full his
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "停止生成" }).click();
   await expect(page.getByText("生成已停止。")).toBeVisible();
+});
+
+test("homepage news briefing preserves stale cache, soft cold-start, empty list, and matches /news semantics", async ({ page }) => {
+  const sampleItem = {
+    id: "news-smoke-1",
+    title: "开源强化学习控制基线发布",
+    url: "https://example.com/news/smoke-1",
+    publishedAt: "2026-12-17T01:30:00.000Z",
+    author: "SNN Lab",
+    summary: "验证首页与科技资讯页缓存状态与更新时间一致性。",
+    topic: "ai",
+    topics: ["ai", "robotics"],
+  };
+  const updatedAt = "2026-12-17T04:15:00.000Z";
+  const staleNotice = "上游订阅源暂时不可用，当前展示最近一次成功获取的资讯列表。";
+  let currentMode = "fresh";
+
+  await page.route("**/api/news**", (route) => {
+    if (currentMode === "fresh") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          source: { name: "elsewhere", url: "https://elsewhere.news", feedUrl: "https://elsewhere.news/feed.xml" },
+          updatedAt,
+          nextRefreshAt: "2026-12-17T04:45:00.000Z",
+          stale: false,
+          notice: null,
+          cacheStatus: "HIT",
+          stats: { totalFetched: 1, deduplicatedCount: 1, curatedCount: 1 },
+          items: [sampleItem],
+        }),
+      });
+    }
+    if (currentMode === "stale") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          source: { name: "elsewhere", url: "https://elsewhere.news", feedUrl: "https://elsewhere.news/feed.xml" },
+          updatedAt,
+          nextRefreshAt: "2026-12-17T04:45:00.000Z",
+          stale: true,
+          notice: staleNotice,
+          cacheStatus: "STALE",
+          stats: { totalFetched: 1, deduplicatedCount: 1, curatedCount: 1 },
+          items: [sampleItem],
+        }),
+      });
+    }
+    if (currentMode === "empty") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          source: { name: "elsewhere", url: "https://elsewhere.news", feedUrl: "https://elsewhere.news/feed.xml" },
+          updatedAt,
+          nextRefreshAt: "2026-12-17T04:45:00.000Z",
+          stale: false,
+          notice: null,
+          cacheStatus: "HIT",
+          stats: { totalFetched: 0, deduplicatedCount: 0, curatedCount: 0 },
+          items: [],
+        }),
+      });
+    }
+    const isSoft = new URL(route.request().url()).searchParams.get("soft") === "1";
+    return route.fulfill({
+      status: isSoft ? 200 : 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: false,
+        error: "UPSTREAM_UNAVAILABLE",
+        message: "科技资讯订阅源暂时不可用，请稍后再试。",
+        updatedAt: null,
+        stale: false,
+        items: [],
+      }),
+    });
+  });
+
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+
+  // 1. Fresh response
+  currentMode = "fresh";
+  await page.goto("/", { waitUntil: "networkidle" });
+  const briefing = page.locator("#news-briefing");
+  await expect(briefing.getByText(sampleItem.title)).toBeVisible();
+  await expect(briefing.getByText("更新于 2026-12-17 12:15")).toBeVisible();
+  await expect(briefing.getByText("缓存展示中：")).toHaveCount(0);
+
+  // 2. Empty list
+  currentMode = "empty";
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(briefing.getByText("近期精选列表暂无匹配条目")).toBeVisible();
+  await expect(briefing.getByText("实时同步")).toHaveCount(0);
+
+  // 3. soft=1 cold start without cache (ok: false, HTTP 200) -> unavailable fallback, zero console errors
+  currentMode = "cold-unavailable";
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(briefing.getByText("暂时无法读取最新科技资讯")).toBeVisible();
+  await expect(briefing.getByText("科技资讯订阅源暂时不可用，请稍后再试。")).toBeVisible();
+  await expect(briefing.getByText("实时同步")).toHaveCount(0);
+  expect(errors).toEqual([]);
+
+  // 4. Upstream failed with stale cache on / and /news -> identical stale semantics & timestamp
+  currentMode = "stale";
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(briefing.getByRole("status")).toContainText("缓存展示中：");
+  await expect(briefing.getByRole("status")).toContainText(staleNotice);
+  await expect(briefing.getByText("上次更新 2026-12-17 12:15")).toBeVisible();
+  await expect(briefing.getByText("实时同步")).toHaveCount(0);
+  await page.screenshot({ path: ".preview/frontend-smoke/homepage-news-stale-1280.png" });
+
+  await briefing.getByRole("link", { name: "查看全部资讯 ›" }).click();
+  await page.waitForURL("**/news");
+  await expect(page.getByRole("status")).toContainText("缓存展示中：");
+  await expect(page.getByRole("status")).toContainText(staleNotice);
+  await expect(page.getByRole("status")).toContainText("2026-12-17 12:15");
+  await page.screenshot({ path: ".preview/frontend-smoke/news-stale-1280.png" });
 });

@@ -21,7 +21,19 @@ const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
 const DEFAULT_STALE_LOCK_MS = 30_000;
 const DEFAULT_LEGACY_LOCK_GRACE_MS = 500;
 const DEFAULT_LOCK_RETRY_MS = 10;
+const DEFAULT_LOCK_RELEASE_RETRIES = 3;
+const MAX_RELEASED_TOKENS = 1000;
 const LIVE_LOCK_TOKENS = new Set();
+const RELEASED_LOCK_TOKENS = new Set();
+
+function rememberReleasedToken(token) {
+  if (typeof token !== "string" || token.length === 0) return;
+  if (RELEASED_LOCK_TOKENS.size >= MAX_RELEASED_TOKENS) {
+    const oldest = RELEASED_LOCK_TOKENS.values().next().value;
+    if (oldest !== undefined) RELEASED_LOCK_TOKENS.delete(oldest);
+  }
+  RELEASED_LOCK_TOKENS.add(token);
+}
 
 /** Server-owned workspace identities and canonical read-only filesystem boundary. */
 export class WorkspaceManager {
@@ -102,9 +114,12 @@ export class FileIngestionService {
     staleLockMs = DEFAULT_STALE_LOCK_MS,
     legacyLockGraceMs = DEFAULT_LEGACY_LOCK_GRACE_MS,
     lockRetryMs = DEFAULT_LOCK_RETRY_MS,
+    lockReleaseRetries = DEFAULT_LOCK_RELEASE_RETRIES,
     lockRenewMs,
     now = Date.now,
     isPidAlive = isProcessAlive,
+    onDiagnostic = null,
+    logger = null,
     io = {},
   }) {
     this.workspaceManager = workspaceManager;
@@ -115,9 +130,12 @@ export class FileIngestionService {
     this.staleLockMs = staleLockMs;
     this.legacyLockGraceMs = legacyLockGraceMs;
     this.lockRetryMs = lockRetryMs;
+    this.lockReleaseRetries = Math.max(0, lockReleaseRetries);
     this.lockRenewMs = lockRenewMs ?? Math.max(10, Math.min(5_000, Math.floor(staleLockMs / 3)));
     this.now = now;
     this.isPidAlive = isPidAlive;
+    this.onDiagnostic = typeof onDiagnostic === "function" ? onDiagnostic : null;
+    this.logger = logger;
     this.io = { mkdir, writeFile, rename, rm, readFile, stat, readdir, ...io };
   }
 
@@ -436,15 +454,70 @@ export class FileIngestionService {
     released = true;
     if (renewTimer) clearInterval(renewTimer);
     await renewTask.catch(() => {});
-    LIVE_LOCK_TOKENS.delete(token);
 
-    try {
+    let releaseError = null;
+    let lastCheckedOwner = null;
+    const maxAttempts = 1 + this.lockReleaseRetries;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const currentOwner = await this.#readLockOwner(ownerFile);
+      lastCheckedOwner = currentOwner;
+      if (currentOwner === null || currentOwner.token !== token) {
+        releaseError = null;
+        break;
+      }
+      try {
+        await this.io.rm(lock, { recursive: true, force: true });
+        releaseError = null;
+        break;
+      } catch (error) {
+        releaseError = error;
+        if (attempt + 1 < maxAttempts && this.lockRetryMs > 0) {
+          await delay(this.lockRetryMs);
+        }
+      }
+    }
+
+    if (releaseError) {
       const currentOwner = await this.#readLockOwner(ownerFile);
       if (currentOwner !== null && currentOwner.token === token) {
-        await this.io.rm(lock, { recursive: true, force: true });
+        const tmp = join(lock, `${LOCK_OWNER}.${randomUUID()}.rel.tmp`);
+        try {
+          await this.io.writeFile(
+            tmp,
+            JSON.stringify({
+              token,
+              pid: process.pid,
+              createdAt: currentOwner.createdAt ?? lastCheckedOwner?.createdAt ?? this.now(),
+              heartbeatAt: currentOwner.heartbeatAt ?? this.now(),
+              releasedAt: this.now(),
+            }),
+            { flag: "wx" },
+          );
+          const verifyOwner = await this.#readLockOwner(ownerFile);
+          if (verifyOwner !== null && verifyOwner.token === token) {
+            await this.io.rename(tmp, ownerFile);
+          } else {
+            await this.io.rm(tmp, { force: true }).catch(() => {});
+          }
+        } catch {
+          await this.io.rm(tmp, { force: true }).catch(() => {});
+        }
+        rememberReleasedToken(token);
       }
-    } catch (releaseError) {
-      if (!failed) throw releaseError;
+      LIVE_LOCK_TOKENS.delete(token);
+      const diagnostic = Object.freeze({
+        kind: "lock_release_failed",
+        workspaceId: workspace.id,
+        token,
+        code: typeof releaseError?.code === "string" ? releaseError.code : "LOCK_RELEASE_ERROR",
+        message: releaseError?.message || String(releaseError),
+        committed: !failed,
+        at: this.now(),
+      });
+      try { this.onDiagnostic?.(diagnostic); } catch {}
+      try { this.logger?.warn?.(JSON.stringify({ component: "workspace-lock", ...diagnostic })); } catch {}
+    } else {
+      LIVE_LOCK_TOKENS.delete(token);
     }
 
     if (failed) throw operationError;
@@ -484,10 +557,17 @@ export class FileIngestionService {
       stale = now - lockStats.mtimeMs >= this.legacyLockGraceMs;
     } else if (LIVE_LOCK_TOKENS.has(owner.token)) {
       return false;
-    } else if (Number.isInteger(owner.pid) && owner.pid > 0) {
-      // Only crash-reclaim a PID-backed lock when that holder process has genuinely exited.
-      if (owner.pid === process.pid || this.isPidAlive(owner.pid)) return false;
+    } else if (RELEASED_LOCK_TOKENS.has(owner.token) || typeof owner.releasedAt === "number") {
       stale = true;
+    } else if (Number.isInteger(owner.pid) && owner.pid > 0) {
+      if (owner.pid === process.pid) {
+        const lastBeat = typeof owner.heartbeatAt === "number" ? owner.heartbeatAt : owner.createdAt;
+        stale = typeof lastBeat === "number" && now - lastBeat >= this.staleLockMs;
+      } else {
+        // Only crash-reclaim a PID-backed lock when that holder process has genuinely exited.
+        if (this.isPidAlive(owner.pid)) return false;
+        stale = true;
+      }
     } else {
       const lastBeat = typeof owner.heartbeatAt === "number" ? owner.heartbeatAt : owner.createdAt;
       stale = typeof lastBeat === "number" && now - lastBeat >= this.staleLockMs;
@@ -500,6 +580,7 @@ export class FileIngestionService {
     } catch {
       return false;
     }
+    if (owner?.token) RELEASED_LOCK_TOKENS.delete(owner.token);
     await this.io.rm(reclaimTarget, { recursive: true, force: true }).catch(() => {});
     return true;
   }

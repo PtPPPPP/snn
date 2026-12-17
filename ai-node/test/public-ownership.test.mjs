@@ -184,3 +184,84 @@ test("sweepExpired preserves active sessions on transient read errors and corrup
   await store.verify(sBusy, tokenBusy);
   assert.equal(store.listIssues().some((i) => i.sessionId === sBusy), false);
 });
+
+test("sweepExpired coordinates with concurrent renewal and does not overwrite newer cache entries", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "snn-ownership-race-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { readFile: fsReadFile, writeFile: fsWriteFile } = await import("node:fs/promises");
+
+  const ttlMs = 24 * 60 * 60 * 1000;
+  let clockMs = Date.UTC(2026, 11, 17, 12, 0, 0);
+
+  // Scenario A: stale-read session is renewed while sweep is paused before confirmation
+  const sRenewed = "snn-agent-cccc0000-0000-4000-8000-000000000001";
+  const sActiveStaleCache = "snn-agent-cccc0000-0000-4000-8000-000000000002";
+  const tokenRenewed = generateOwnerToken();
+  const tokenActive = generateOwnerToken();
+
+  let pauseSweepFirstRead = false;
+  let releaseSweepRead;
+  let signalSweepReadPaused;
+  const sweepReadPaused = new Promise((resolve) => { signalSweepReadPaused = resolve; });
+  const allowSweepContinue = new Promise((resolve) => { releaseSweepRead = resolve; });
+
+  const store = new PublicAgentOwnershipStore(root, {
+    now: () => clockMs,
+    io: {
+      readFile: async (targetPath, encoding) => {
+        const text = await fsReadFile(targetPath, encoding);
+        if (pauseSweepFirstRead && String(targetPath).endsWith(`${sRenewed}.json`)) {
+          pauseSweepFirstRead = false;
+          signalSweepReadPaused();
+          await allowSweepContinue;
+        }
+        return text;
+      },
+      writeFile: fsWriteFile,
+    },
+  });
+
+  await store.create(sRenewed, hashOwnerToken(tokenRenewed));
+  await store.create(sActiveStaleCache, hashOwnerToken(tokenActive));
+
+  // Make sRenewed > 24h old and sActiveStaleCache 1h old
+  const recRenewed = await store.get(sRenewed);
+  await fsWriteFile(join(root, `${sRenewed}.json`), JSON.stringify({ ...recRenewed, lastAccessAt: new Date(clockMs - ttlMs - 5_000).toISOString() }));
+  const recActive = await store.get(sActiveStaleCache);
+  await fsWriteFile(join(root, `${sActiveStaleCache}.json`), JSON.stringify({ ...recActive, lastAccessAt: new Date(clockMs - 3_600_000).toISOString() }));
+
+  // Start sweep; it reads old >24h snapshot for sRenewed and pauses before re-confirming
+  pauseSweepFirstRead = true;
+  const sweepPromise = store.sweepExpired(clockMs, ttlMs, { claim: true });
+  await sweepReadPaused;
+
+  // Concurrent verification + touch renews sRenewed and touches sActiveStaleCache with newer timestamp
+  clockMs += 1_000;
+  await store.verify(sRenewed, tokenRenewed, { touch: true });
+  await store.touch(sActiveStaleCache);
+  const renewedAfterTouch = await store.get(sRenewed);
+  const activeAfterTouch = await store.get(sActiveStaleCache);
+
+  releaseSweepRead();
+  const expired = await sweepPromise;
+  assert.deepEqual(expired, []);
+
+  // Both sessions remain on disk, in cache with the newer timestamp, and verifiable
+  await store.verify(sRenewed, tokenRenewed);
+  const listAfter = await store.listByOwner(hashOwnerToken(tokenActive));
+  assert.equal(listAfter[0].lastAccessAt, activeAfterTouch.lastAccessAt);
+  assert.equal((await store.get(sRenewed)).lastAccessAt, renewedAfterTouch.lastAccessAt);
+
+  // Scenario B: sweep claims expired session first; concurrent verify/touch must fail closed and not resurrect it
+  const sClaimed = "snn-agent-cccc0000-0000-4000-8000-000000000003";
+  const tokenClaimed = generateOwnerToken();
+  await store.create(sClaimed, hashOwnerToken(tokenClaimed));
+  const recClaimed = await store.get(sClaimed);
+  await fsWriteFile(join(root, `${sClaimed}.json`), JSON.stringify({ ...recClaimed, lastAccessAt: new Date(clockMs - ttlMs - 5_000).toISOString() }));
+
+  const claimedExpired = await store.sweepExpired(clockMs, ttlMs, { claim: true });
+  assert.deepEqual(claimedExpired, [sClaimed]);
+  await assert.rejects(() => store.verify(sClaimed, tokenClaimed, { touch: true }), (e) => e.code === "AGENT_SESSION_NOT_FOUND");
+  await store.touch(sClaimed);
+  await assert.rejects(() => fsReadFile(join(root, `${sClaimed}.json`), "utf8"), (e) => e.code === "ENOENT");
+});

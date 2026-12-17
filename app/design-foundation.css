@@ -6,7 +6,7 @@
   --surface-3: #dcdce2;
   --text-primary: #1d1d1f;
   --text-secondary: rgba(60, 60, 67, 0.80);
-  --text-muted: rgba(60, 60, 67, 0.76);
+  --text-muted: rgba(60, 60, 67, 0.78);
   --border-subtle: rgba(60, 60, 67, 0.10);
   --border-default: rgba(60, 60, 67, 0.16);
   --border-active: rgba(60, 60, 67, 0.34);
@@ -69,7 +69,7 @@
   --opening-surface: #ffffff;
   --opening-ink: #1d1d1f;
   --opening-secondary: rgba(60, 60, 67, 0.80);
-  --opening-muted: rgba(60, 60, 67, 0.76);
+  --opening-muted: rgba(60, 60, 67, 0.78);
   --opening-rule: rgba(60, 60, 67, 0.16);
   --opening-wire: rgba(60, 60, 67, 0.34);
   --opening-class-0: #c92a2a;

@@ -191,7 +191,7 @@ export default function InnerLessonPreview({ onBackHome }: { onBackHome: () => v
           <IntentLink href="/learn/neural-networks#center-limit" className={s.btnPrimary}>
             打开完整 15 节真实课程 →
           </IntentLink>
-          <button type="button" className={s.btnGhost} onClick={onBackHome}>
+          <button type="button" className={p.btnGhost} onClick={onBackHome}>
             ← 返回首页实验海报
           </button>
         </div>

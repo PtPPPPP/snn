@@ -252,6 +252,64 @@ test("continuous experiment nav, active states, and 44px mobile touch targets", 
   await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "资讯", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
+test("320px mobile nav keeps a single aria-current across lab, learning, and first-visit routes", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await installDeterministicMocks(page);
+
+  // 1. Direct entry to /play/rocket/train -> only "实验" is aria-current inside #site-navigation; "继续：04 网络训练" stays clickable
+  await page.goto("/play/rocket/train", { waitUntil: "networkidle" });
+  await expect(page.locator("#site-navigation")).toBeHidden();
+  await page.locator("header[data-site-shell] details summary").click();
+  const mainNav = page.locator("#site-navigation");
+  await expect(mainNav).toBeVisible();
+  const currentLinks = mainNav.locator('a[aria-current="page"]');
+  await expect(currentLinks).toHaveCount(1);
+  await expect(currentLinks.first()).toHaveText("实验");
+  const resumeLink = mainNav.getByRole("link", { name: "继续：04 网络训练" });
+  await expect(resumeLink).toBeVisible();
+  expect(await resumeLink.getAttribute("aria-current")).toBeNull();
+  await page.screenshot({ path: ".preview/visual-redesign/train-320-menu.png" });
+  await page.keyboard.press("Escape");
+
+  // 2. Step bar at 320px auto-reveals active step 04 and preserves manual scrolling
+  const labBar = page.locator("header[data-site-shell] [class*='labBar']");
+  await expect.poll(async () => {
+    return labBar.evaluate((el) => {
+      const active = el.querySelector('a[aria-current="page"]');
+      if (!active) return false;
+      const c = el.getBoundingClientRect();
+      const a = active.getBoundingClientRect();
+      return a.left >= c.left - 1 && a.right <= c.right + 1;
+    });
+  }).toBe(true);
+  await labBar.evaluate((el) => {
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    el.scrollLeft = 0;
+  });
+  await page.waitForTimeout(150);
+  expect(await labBar.evaluate((el) => el.scrollLeft)).toBe(0);
+
+  // 3. /play/rocket/explain -> single aria-current on 实验
+  await page.goto("/play/rocket/explain", { waitUntil: "networkidle" });
+  await page.locator("header[data-site-shell] details summary").click();
+  await expect(mainNav.locator('a[aria-current="page"]')).toHaveCount(1);
+  await expect(mainNav.locator('a[aria-current="page"]').first()).toHaveText("实验");
+  await page.keyboard.press("Escape");
+
+  // 4. /learn/neural-networks -> single aria-current on 学习
+  await page.goto("/learn/neural-networks", { waitUntil: "networkidle" });
+  await page.locator("header[data-site-shell] details summary").click();
+  await expect(mainNav.locator('a[aria-current="page"]')).toHaveCount(1);
+  await expect(mainNav.locator('a[aria-current="page"]').first()).toHaveText("学习");
+
+  // 5. Never-visited lab user directly visiting /join/interview -> single aria-current on 参加入社笔试
+  await page.evaluate(() => localStorage.removeItem("snn-learning-progress-v1"));
+  await page.goto("/join/interview", { waitUntil: "networkidle" });
+  await page.locator("header[data-site-shell] details summary").click();
+  await expect(mainNav.locator('a[aria-current="page"]')).toHaveCount(1);
+  await expect(mainNav.locator('a[aria-current="page"]').first()).toHaveText("参加入社笔试");
+});
+
 test("desktop 1440px outer frame left edges align and explain page has semantic h1", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installDeterministicMocks(page);
@@ -381,7 +439,7 @@ test("mobile history is keyboard isolated, and status is visible", async ({ page
   const trigger = page.getByRole("button", { name: "打开历史对话" });
   await trigger.click();
   await expect(page.getByRole("dialog", { name: "历史对话侧栏" })).toBeVisible();
-  await expect(page.getByLabel("AI 服务状态")).toContainText("Offline");
+  await expect(page.getByLabel("AI 服务状态")).toContainText("SNN AI · 离线");
   await expect.poll(async () => Math.round((await page.locator("#conversation-sidebar").boundingBox()).x)).toBe(0);
   await expect(page.getByRole("button", { name: "关闭历史", exact: true })).toBeFocused();
   await page.screenshot({ path: ".preview/visual-redesign/after-ai-390-sidebar.png" });
@@ -391,26 +449,133 @@ test("mobile history is keyboard isolated, and status is visible", async ({ page
 });
 
 test("theme contrast of primary and supporting text meets readable contrast", async ({ page }) => {
-  await page.goto("/");
-  for (const theme of ["light", "dark"]) {
-    await ensureTheme(page, theme);
-    const ratios = await page.evaluate(() => {
-      function luminance(hex) {
-        const values = hex.trim().slice(1).match(/.{2}/g).map((part) => parseInt(part, 16) / 255);
-        const linear = values.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const measureElementContrasts = async (descriptors) => {
+    return page.evaluate((items) => {
+      const probe = document.createElement("span");
+      probe.style.position = "fixed";
+      probe.style.visibility = "hidden";
+      document.body.appendChild(probe);
+
+      function parseCssColor(value) {
+        if (!value || value === "transparent") return [0, 0, 0, 0];
+        probe.style.color = "";
+        probe.style.color = value.trim();
+        const computed = getComputedStyle(probe).color;
+        const m = computed.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+        if (!m) return [Number.NaN, Number.NaN, Number.NaN, Number.NaN];
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      }
+      function blendOver(fg, bg) {
+        const a = fg[3];
+        return [
+          fg[0] * a + bg[0] * (1 - a),
+          fg[1] * a + bg[1] * (1 - a),
+          fg[2] * a + bg[2] * (1 - a),
+          1,
+        ];
+      }
+      function luminance([r, g, b]) {
+        const linear = [r, g, b].map((c) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        });
         return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
       }
-      const css = getComputedStyle(document.documentElement);
-      const backgrounds = ["--bg", "--surface-1", "--surface-2", "--surface-3"];
-      return backgrounds.flatMap((bg) =>
-        ["--text-primary", "--text-secondary", "--text-muted"].map((fg) => {
-          const a = luminance(css.getPropertyValue(bg));
-          const b = luminance(css.getPropertyValue(fg));
-          return { bg, fg, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
-        }),
-      );
+      function resolvedBg(el) {
+        const chain = [];
+        let cur = el;
+        while (cur) {
+          chain.unshift(parseCssColor(getComputedStyle(cur).backgroundColor));
+          cur = cur.parentElement;
+        }
+        const rootBg = parseCssColor(getComputedStyle(document.documentElement).backgroundColor);
+        const base = rootBg[3] > 0 ? rootBg : [255, 255, 255, 1];
+        return chain.reduce((acc, layer) => blendOver(layer, acc), base);
+      }
+
+      try {
+        if (items.mode === "tokens") {
+          const css = getComputedStyle(document.documentElement);
+          const rootBase = parseCssColor(css.getPropertyValue("--bg"));
+          return items.backgrounds.flatMap((bgVar) => {
+            const bgParsed = parseCssColor(css.getPropertyValue(bgVar));
+            const opaqueBg = bgParsed[3] < 1 ? blendOver(bgParsed, rootBase) : bgParsed;
+            return items.foregrounds.map((fgVar) => {
+              const fgParsed = parseCssColor(css.getPropertyValue(fgVar));
+              const opaqueFg = blendOver(fgParsed, opaqueBg);
+              const l1 = luminance(opaqueFg);
+              const l2 = luminance(opaqueBg);
+              return {
+                bg: bgVar,
+                fg: fgVar,
+                ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
+              };
+            });
+          });
+        }
+
+        return items.selectors.map((sel) => {
+          const el = [...document.querySelectorAll(sel.css)].find((candidate) =>
+            sel.text ? candidate.textContent?.includes(sel.text) : true,
+          );
+          if (!el) return { name: sel.name, missing: true, ratio: Number.NaN };
+          const cs = getComputedStyle(el);
+          const bg = resolvedBg(el);
+          const fg = blendOver(parseCssColor(cs.color), bg);
+          const l1 = luminance(fg);
+          const l2 = luminance(bg);
+          return {
+            name: sel.name,
+            missing: false,
+            color: cs.color,
+            bg: `rgb(${bg.slice(0, 3).map((v) => Math.round(v)).join(", ")})`,
+            ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
+          };
+        });
+      } finally {
+        probe.remove();
+      }
+    }, descriptors);
+  };
+
+  await page.goto("/", { waitUntil: "networkidle" });
+  for (const theme of ["light", "dark"]) {
+    await ensureTheme(page, theme);
+    const ratios = await measureElementContrasts({
+      mode: "tokens",
+      backgrounds: ["--bg", "--surface-1", "--surface-2", "--surface-3"],
+      foregrounds: ["--text-primary", "--text-secondary", "--text-muted"],
     });
-    for (const item of ratios) expect(item.ratio, `${theme} ${JSON.stringify(item)}`).toBeGreaterThanOrEqual(4.5);
+    for (const item of ratios) {
+      expect(Number.isFinite(item.ratio), `${theme} ${JSON.stringify(item)}`).toBe(true);
+      expect(item.ratio, `${theme} ${JSON.stringify(item)}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+
+  // Verify actual rocket page components in both light and dark themes
+  await installDeterministicMocks(page);
+  await page.goto("/play/rocket", { waitUntil: "networkidle" });
+  await expect(page.getByRole("button", { name: "开始回收" })).toBeVisible();
+  for (const theme of ["light", "dark"]) {
+    await ensureTheme(page, theme);
+    const checks = await measureElementContrasts({
+      mode: "elements",
+      selectors: [
+        { name: "sessionTools title", css: "[class*='sessionTools'] > span", text: "回收挑战" },
+        { name: "sound button", css: "[class*='sessionTools'] button", text: "声音" },
+        { name: "altitude metric", css: "[class*='hud'] [class*='metric']:nth-child(1) > span" },
+        { name: "speed metric", css: "[class*='hud'] [class*='metric']:nth-child(2) > span", text: "m/s" },
+        { name: "throttle label", css: "[class*='controlLabel'] label", text: "油门" },
+        { name: "start button", css: "button[class*='startButton']", text: "开始回收" },
+        { name: "next button", css: "button[class*='nextButton']", text: "换一关" },
+      ],
+    });
+    for (const item of checks) {
+      expect(item.missing, `${theme} ${item.name} missing`).toBe(false);
+      expect(Number.isFinite(item.ratio), `${theme} ${JSON.stringify(item)}`).toBe(true);
+      expect(item.ratio, `${theme} ${JSON.stringify(item)}`).toBeGreaterThanOrEqual(4.5);
+    }
+    await page.screenshot({ path: `.preview/visual-redesign/rocket-contrast-${theme}.png` });
   }
 });
 
@@ -457,8 +622,27 @@ for (const width of [1440, 390]) {
     await expect(markdown.locator(".katex-display")).toBeVisible();
     await expect(markdown.locator("pre")).toBeVisible();
     await expect(markdown.locator("ul > li")).toHaveCount(3);
-    await expect(markdown.locator("p").first()).toHaveCSS("font-family", /^"?Geist"?,/);
-    await expect(markdown.locator("pre code")).toHaveCSS("font-family", /^"Geist Mono",/);
+    const expectedFonts = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.position = "fixed";
+      probe.style.visibility = "hidden";
+      document.body.appendChild(probe);
+      try {
+        probe.style.fontFamily = "var(--snn-font-body)";
+        const body = getComputedStyle(probe).fontFamily;
+        probe.style.fontFamily = "var(--snn-font-mono)";
+        const mono = getComputedStyle(probe).fontFamily;
+        probe.style.fontFamily = "var(--font-geist-mono), Consolas, monospace";
+        const monoCode = getComputedStyle(probe).fontFamily;
+        return { body, mono, monoCode };
+      } finally {
+        probe.remove();
+      }
+    });
+    await expect(markdown.locator("p").first()).toHaveCSS("font-family", expectedFonts.body);
+    expect(expectedFonts.monoCode.startsWith(expectedFonts.mono)).toBe(true);
+    expect(expectedFonts.mono).toContain("monospace");
+    await expect(markdown.locator("pre code")).toHaveCSS("font-family", expectedFonts.monoCode);
     await expect(markdown.locator("strong")).toHaveCSS("font-weight", "600");
     const overflow = await markdown.evaluate((element) => {
       const pre = element.querySelector("pre");

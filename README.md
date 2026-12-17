@@ -2,21 +2,30 @@
 
 **一起学习，一起把想法做出来。**
 
-SNN 是面向人工智能、机器人与智能系统的学生科技社团。我们一起听分享、学工具、组队做项目，把课堂之外的想法变成真正能运行、能展示的作品。
+SNN 是面向人工智能、机器人与智能系统的学生科技社团。我们一起听分享、学工具、组队实践，把课堂之外的想法变成真正能运行的作品。
 
-这个仓库包含 SNN 网站、AI 工作台、火箭回收交互实验，以及配套的 AI Node 和网关服务。
+这个仓库包含 SNN 网站、科技资讯精选、神经网络交互课程、火箭回收交互实验、SNN AI 工作台、入社笔试系统，以及配套的 AI Node 和 Cloudflare 网关服务。
 
-[网站](https://snnai.cn/) · [SNN AI](https://snnai.cn/ai) · [火箭实验](https://snnai.cn/play/rocket)
+[网站](https://snnai.cn/) · [科技资讯](https://snnai.cn/news) · [神经网络笔记](https://snnai.cn/learn/neural-networks) · [火箭实验](https://snnai.cn/play/rocket) · [SNN AI](https://snnai.cn/ai) · [入社笔试](https://snnai.cn/join/interview)
 
 ## 在这里探索什么
 
 | 页面 | 路径 | 内容 |
 | --- | --- | --- |
-| 首页 | `/` | 实验室介绍、产品展示、开源项目、社区活动与加入方式 |
-| SNN AI | `/ai` | 对话、深度思考、联网搜索及 Agent 文件工作区，按服务能力开放 |
-| 回收挑战 | `/play/rocket` | 控制连续油门，与 Energy PPO 策略一起完成火箭回收 |
-| 怎样推理 | `/play/rocket/explain` | 查看输入、神经元计算和油门输出，支持回放与对象选择 |
+| 首页 | `/` | 交互式线性分类边界首屏、最新科技资讯精选、火箭与 AI 现场、社团日常与加入方式 |
+| 科技资讯 | `/news` | 精选中文科技订阅，按 AI、机器人、芯片与开发工具筛选 |
+| 神经网络笔记 | `/learn/neural-networks` | 交互式几何分类与 ReLU 课程（含归档完整长文 `/learn/neural-networks/archive`） |
+| 回收挑战 | `/play/rocket` | 控制连续油门，与 Energy PPO 策略同场完成火箭回收 |
+| 怎样推理 | `/play/rocket/explain` | 查看输入、128 神经元计算和油门输出，支持回放与对象选择 |
 | 怎样学习 | `/play/rocket/train` | 探索真实 PPO 训练记录、权重变化，以及可交互的简化教学实验 |
+| SNN AI | `/ai` | 对话、深度思考、联网搜索及 Agent 文件工作区，按服务能力开放 |
+| 入社笔试 | `/join/interview` | 社团招新笔试作答、成绩查询（`/join/interview/result`）与负责人阅卷后台（`/join/interview/review`） |
+
+### 科技资讯
+
+- 在顶部主导航首位、快速跳转与首页首屏下方「前沿动态，每日速览」（`#news-briefing`）均设有高优先级入口。
+- 数据通过 [worker/news-api.ts](worker/news-api.ts) 从 Elsewhere 公开中文订阅获取并去重筛选，排除播客、融资通稿与机构活动，按 AI、机器人、芯片、开发工具归类。
+- 首页使用 `/api/news?soft=1` 进行轻量预览：上游不可用且无缓存时自动降级为引导卡片而不触发浏览器错误；完整 `/api/news` 接口仍严格返回 `503`。
 
 ### SNN AI
 
@@ -26,29 +35,27 @@ SNN 是面向人工智能、机器人与智能系统的学生科技社团。我�
 - Agent 工作区支持上传、预览、下载，以及受限的文件编辑。
 - 桌面侧栏与移动抽屉共享同一套交互，长内容在自身容器内滚动。
 
-首页产品预览标注为“界面示例”，不是实时模型回复。启动网站不代表模型服务已经连接，服务状态以实际接口返回为准。
+启动网站不代表模型服务已经连接，服务状态以实际接口返回为准。
 
-### 火箭学习实验室
+### 神经网络笔记与火箭学习实验室
 
-从亲手控制火箭开始，再逐步观察网络如何做决策、如何根据反馈调整权重。
+从拖动一条分类线开始，理解偏置、非线性与 ReLU；再进入火箭控制实验，观察网络如何做决策、如何根据反馈调整权重。
 
 回收挑战与推理页在浏览器中运行公开的 PPO 权重和物理计算；训练页展示从初始化开始记录的 PPO 训练过程。页面中的 `y = x²` 小实验用于解释前向计算、误差与权重更新，不等同于真实 PPO 训练算法，也不代表模型已经学会稳定着陆。
 
 模型来源、记录格式和复现说明见 [PPO 训练记录](docs/PPO-TRAINING-RECORD.md)。
 
-### 开源项目与社区
+### 社团日常与加入
 
-- [Intent2Prompt](https://github.com/PtPPPPP/intent2prompt)：把模糊想法整理成结构化提示词。
-- [低空无人机哨兵](https://github.com/PtPPPPP/low-altitude-drone-sentinel)：探索低空感知与安全监测。
-- [具身智能训练平台](https://github.com/PtPPPPP/embodied-training-platform)：面向机器人学习与仿真训练。
-
-社区通过技术小课、项目冲刺和开放交流推进实践。加入方式与公众号二维码保留在首页。
+- 社区通过技术小课（20 分钟方法分享）、项目冲刺（2–4 周组队交付）与开放交流推进实践。
+- 招新流程接入线上入社笔试（`/join/interview`），加入方式与公众号二维码保留在首页 `#join` 板块。
 
 ## 技术栈
 
 | 部分 | 实现 |
 | --- | --- |
 | 页面与组件 | Next.js 16 路由约定、React 19、TypeScript |
+| 3D 与交互图形 | Three.js、React Three Fiber、Drei、SVG / Canvas |
 | 构建 | Vinext + Vite |
 | 网站运行时 | Cloudflare Workers + Assets |
 | 样式 | CSS Modules、原生 CSS、统一 Design Tokens |
@@ -86,7 +93,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 ### AI 服务配置
 
-网站前端和 AI 服务独立启动。仅查看首页、运行火箭计算或调整 UI，不需要配置真实模型。
+网站前端和 AI 服务独立启动。仅查看首页、资讯、神经网络笔记、运行火箭计算或调整 UI，不需要配置真实模型。
 
 浏览器当前通过 [public/ai-config.js](public/ai-config.js) 中的公开入口访问 SNN API：
 
@@ -118,17 +125,19 @@ SNN 负责产品界面与 API 边界，DeepSeek Harness 提供底层 Agent 运�
 ```powershell
 npm.cmd run lint
 npx.cmd tsc --noEmit --incremental false
+npm.cmd run test:news
 npm.cmd run test:ai-state
+npm.cmd run test:neural-foundations
+npm.cmd run test:rocket
+npm.cmd run test:interview
+npm.cmd run test:production-readiness
 node --test tests/markdown-content.test.mjs
 npx.cmd vinext build
+node scripts/performance-budget.mjs
 npm.cmd run test:production-artifact
-npm.cmd run test:rendered-html
-npx.cmd playwright test --workers=3
 ```
 
-Playwright 配置会在 Windows 优先寻找本机 Edge / Chrome。其他环境若缺少浏览器，可先执行 `npx playwright install chromium`。标准浏览器测试使用构建产物，自动启动 `127.0.0.1:3000` 测试服务器，因此需要先完成构建。
-
-独立的全站交互测试需要先启动 5173 开发服务器：
+Playwright 配置会在 Windows 优先寻找本机 Edge / Chrome。其他环境若缺少浏览器，可先执行 `npx playwright install chromium`。标准浏览器测试与 `test:rendered-html` 依赖 `workerd`（`startBuiltWorker`）提供 `127.0.0.1:3000` 构建产物服务；若在本地开发机只验证渲染页面，也可启动 Vite 开发服务器并设置 `SNN_BROWSER_BASE_URL=http://127.0.0.1:5173` 后运行：
 
 ```powershell
 node --test tests/site-navigation.test.mjs tests/site-responsive.test.mjs
@@ -143,12 +152,18 @@ npm run verify
 # npm test 是同一流程的别名
 ```
 
-该流程包含 lint、AI 状态测试、AI Node / Gateway 测试、构建、产物与页面渲染检查。Playwright 浏览器测试需另行运行。
+该流程包含 lint、神经网络课程测试、火箭测试、资讯测试、AI 状态测试、AI Node / Gateway 测试、构建、产物与页面渲染检查。Playwright 浏览器测试需另行运行。
 
 | 命令 | 用途 |
 | --- | --- |
+| `npm run test:news` | 科技资讯解析、筛选与软降级 API 测试 |
+| `npm run test:neural-foundations` | 神经网络课程几何与交互模型测试 |
+| `npm run test:rocket` | 火箭物理、PPO 推理与训练热力图测试 |
+| `npm run test:ai-state` | AI 会话状态机与响应式 CSS 契约测试 |
+| `npm run test:interview` | 入社笔试接口与评分逻辑测试 |
 | `npm run test:ai-node` | AI Node 与 Agent 服务测试 |
 | `npm run test:ai-gateway` | 网关、访问边界与流式转发测试 |
+| `npm run test:production-readiness` | 生产配置、密钥脱敏与部署产物校验 |
 | `npm run test:browser-smoke` | Playwright 浏览器回归 |
 | `npm run test:mobile-smoke` | 移动端回归 |
 | `npm run test:workspace-edit-real-model` | 显式配置真实模型后的文件能力验证 |
@@ -160,45 +175,44 @@ npm run verify
 
 ## 设计约定
 
-网站使用统一的**冷白、蓝灰浅色系统**，以排版、留白和真实产品展示建立层级。
+网站采用基于 Apple HIG（`apple-design-skill`）的分组界面系统与纯净纯色画布，通过排版层级、留白与交互实验建立识别度：
 
-- [app/design-tokens.css](app/design-tokens.css)：颜色、字号、间距、圆角、阴影与动效的统一来源；旧 `--snn-*` 变量映射到同一套值。
-- [app/globals.css](app/globals.css)：基础样式和公共控件；首页专属规则放在首页模块，避免影响实验全屏布局。
-- [app/home.module.css](app/home.module.css)：首页排版与响应式规则。
-- [app/ai/ai-chat.module.css](app/ai/ai-chat.module.css)：聊天、输入框、侧栏与工作区样式。
-- 首页示例使用真实消息组件；演示内容应明确标注，不伪造服务状态或尚未实现的能力。
-- 交互支持键盘焦点和 `prefers-reduced-motion`；新增 UI 需检查手机与桌面，避免通过隐藏整页溢出掩盖布局问题。
-
-本轮视觉验收覆盖 1440、1280、1024、768、430、390、360 七种宽度，详情见 [前端视觉重构报告](docs/SNN_FRONTEND_VISUAL_REDESIGN_REPORT.md)。报告中的截图由本地测试生成，保存在被 Git 忽略的 `.preview/` 目录，不随仓库分发。
+- **Token 管线**：[lib/design/tokens.ts](lib/design/tokens.ts) 是颜色、圆角、阴影、字体与动效参数的唯一来源；修改后运行 `node scripts/generate-design-tokens.mjs` 生成 [app/design-foundation.css](app/design-foundation.css)，再由 [app/design-tokens.css](app/design-tokens.css) 与 [app/globals.css](app/globals.css) 汇总导出。
+- **外观与对比度**：浅色采用 Apple 分组灰/白（`#f2f2f7` / `#ffffff`），深色采用纯黑/深灰（`#000000` / `#1c1c1e`），强调色使用系统蓝（`#0071ec` / `#0974df`，正文链接 `#0062ce` / `#4da3ff`）；全站文本对在浅/深色模式下均满足 WCAG `≥ 4.5:1` 对比度，并响应 `prefers-contrast: more` 与 `prefers-reduced-motion: reduce`。
+- **纯跟随系统主题**：遵循 Apple HIG 不向终端用户暴露应用内外观开关，完全跟随系统 `prefers-color-scheme`，并通过 `UnifiedNav` 中的 `matchMedia` 监听同步 `html[data-theme]` 与 `snn-theme-change` 事件供 Canvas/Three 组件使用。
+- **双层材质边界**：内容层使用不透明表面卡片（无玻璃效果）；仅顶部导航、移动端展开菜单与快速跳转弹窗等浮动功能层使用常规 Liquid Glass（`backdrop-filter: saturate(180%) blur(20px)`），并在 `prefers-reduced-transparency: reduce` 下自动回退为不透明表面。
+- **样式与布局约束**：[app/ai/ai-chat.module.css](app/ai/ai-chat.module.css)（聊天与工作区）受 `tests/ai-responsive-contract.test.mjs` 保护；全站媒体查询统一使用传统 `@media (max-width: ...)` 语法，兼容 Safari 等浏览器并防止 320px 窄屏横向溢出。
 
 ## 项目结构
 
 ```text
 app/
-├── _components/          # Markdown 等共享组件
-├── _sections/            # 首页区块、产品展示、导航与内容数据
-├── ai/                   # 对话、Agent 与文件工作区
-├── play/rocket/          # 回收挑战、推理和学习实验
-├── design-tokens.css     # 全站设计变量
-├── globals.css           # 基础样式与公共控件
-├── home.module.css       # 首页布局
-├── layout.tsx            # 共享导航、资源与页面元数据
-└── page.tsx              # 首页入口
-lib/                      # SNN API 客户端、持久化和火箭计算
+├── _components/              # Markdown 等共享组件
+├── _sections/                # 统一导航、快速跳转弹窗与社团活动数据
+├── ai/                       # 对话、Agent 与文件工作区
+├── design/calibrated-sheet/  # 首页首屏交互实验与实时现场板块
+├── join/interview/           # 入社笔试、成绩查询与阅卷后台
+├── learn/neural-networks/    # 神经网络几何与 ReLU 交互课程
+├── news/                     # 科技资讯筛选与阅读页
+├── play/rocket/              # 火箭回收挑战、推理与训练可视化
+├── design-foundation.css     # 由 tokens.ts 生成的基础 CSS 变量
+├── design-tokens.css         # 语义兼容变量入口
+├── globals.css               # 基础样式与公共控件
+├── layout.tsx                # 共享导航、预加载与页面元数据
+└── page.tsx                  # 首页入口
+lib/                          # Design Tokens、SNN API 客户端、资讯抓取、持久化与火箭计算
 public/
-├── assets/               # Logo、二维码与分享图
-├── fonts/                # 自托管字体
-└── rocket/               # 模型权重与训练记录
-ai-node/                  # 独立 AI 服务与 Harness 适配
-cloudflare-ai-gateway/    # 独立网关实现
-worker/                   # 网站 Worker 入口
-shared/                   # 跨层共享内容
-scripts/                  # 启动、构建、校验与数据处理
-tests/                    # 单元、集成与浏览器测试
-docs/                     # 部署、实验与设计记录
+├── assets/                   # Logo、二维码与分享图
+├── fonts/                    # 自托管字体
+└── rocket/                   # 模型权重与训练记录
+ai-node/                      # 独立 AI 服务与 Harness 适配
+cloudflare-ai-gateway/        # 独立网关实现
+worker/                       # 网站 Worker 入口与资讯 API（news-api.ts）
+shared/                       # 跨层共享常量与目录
+scripts/                      # 启动、构建、Token 生成、预算检查与校验脚本
+tests/                        # 单元、集成、契约与 Playwright 浏览器测试
+docs/                         # 部署、实验与操作文档
 ```
-
-迁移机器前请阅读 [MIGRATION.md](MIGRATION.md)；历史交接文档中的实现状态需以当前源码为准。
 
 ## 部署
 

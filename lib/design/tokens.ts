@@ -3,7 +3,7 @@ import charcoal from './charcoal-v2.json' with { type: 'json' };
 
 export const material = {
   background: '#f2f2f7', surface: '#ffffff', raised: '#e8e8ed', elevated: '#dcdce2',
-  ink: '#1d1d1f', secondary: 'rgba(60, 60, 67, 0.80)', muted: 'rgba(60, 60, 67, 0.76)', rule: 'rgba(60, 60, 67, 0.16)',
+  ink: '#1d1d1f', secondary: 'rgba(60, 60, 67, 0.80)', muted: 'rgba(60, 60, 67, 0.78)', rule: 'rgba(60, 60, 67, 0.16)',
   wire: 'rgba(60, 60, 67, 0.34)', grid: 'rgba(60, 60, 67, 0.10)', highlight: '#0062ce',
   class0: '#c92a2a', class1: '#1d7a36', region0: '#e8e8ed', region1: '#dcdce2',
 } as const;

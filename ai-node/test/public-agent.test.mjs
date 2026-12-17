@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1020,4 +1020,187 @@ test("public agent catalog uses SNN AI user-facing names with zero Harness copy 
     assert.ok(catalog.presets.some((p) => p.id === "snn-general" && p.defaultSkillId === "snn-general-assistant"));
     assert.ok(catalog.presets.some((p) => p.id === "paper-research" && p.defaultSkillId === "snn-paper-research"));
   });
+});
+
+test("public BFF preserves renewed session when sweep paused on stale snapshot, and rejects once sweep claims expiry", async (t) => {
+  const workspaceBase = await mkdtemp(join(tmpdir(), "snn-pub-race-ws-"));
+  const ownershipRoot = await mkdtemp(join(tmpdir(), "snn-pub-race-own-"));
+  const metadataRoot = await mkdtemp(join(tmpdir(), "snn-pub-race-meta-"));
+  const runtimeCwd = await mkdtemp(join(tmpdir(), "snn-pub-race-rt-"));
+  t.after(async () => {
+    await rm(workspaceBase, { recursive: true, force: true });
+    await rm(ownershipRoot, { recursive: true, force: true });
+    await rm(metadataRoot, { recursive: true, force: true });
+    await rm(runtimeCwd, { recursive: true, force: true });
+  });
+
+  const { readFile: fsReadFile } = await import("node:fs/promises");
+  const workspaceManager = new WorkspaceManager();
+  const defaultWs = await workspaceManager.register(runtimeCwd, { id: "snn-workspace-default" });
+  const metadataStore = new SessionMetadataStore(metadataRoot);
+
+  let pauseSweepOnSid = null;
+  let signalSweepPaused;
+  let releaseSweep;
+  let pauseOnce = false;
+
+  const sweepPaused = new Promise((resolve) => { signalSweepPaused = resolve; });
+  const allowSweepResume = new Promise((resolve) => { releaseSweep = resolve; });
+  let failNextRenewal = false;
+
+  const ownershipStore = new PublicAgentOwnershipStore(ownershipRoot, {
+    io: {
+      async rename(from, to) {
+        if (failNextRenewal && from.endsWith(".touch.tmp")) {
+          failNextRenewal = false;
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        }
+        return rename(from, to);
+      },
+      readFile: async (targetPath, encoding) => {
+        const text = await fsReadFile(targetPath, encoding);
+        if (pauseOnce && pauseSweepOnSid && String(targetPath).endsWith(`${pauseSweepOnSid}.json`)) {
+          pauseOnce = false;
+          signalSweepPaused();
+          await allowSweepResume;
+        }
+        return text;
+      },
+    },
+  });
+
+  const ingestion = new FileIngestionService({ workspaceManager, maxUploadBytes: 1_048_576, maxTotalBytes: 10_485_760 });
+  const attachmentResolver = new AttachmentContextResolver({ fileInventory: ingestion });
+  const fakeRuntime = {
+    async createSession({ sessionId }) { return { sessionId }; },
+    async resumeSession({ sessionId }) { return { sessionId }; },
+    async sendMessage({ sessionId }) {
+      const runId = `snn-run-${randomUUID()}`;
+      return {
+        runId,
+        events: (async function* () {
+          yield { type: "run.started", runId, sessionId, timestamp: new Date().toISOString() };
+          yield { type: "run.completed", runId, sessionId, timestamp: new Date().toISOString() };
+        })(),
+      };
+    },
+    async abort() {},
+    async dispose() {},
+  };
+  const manager = new AgentRuntimeManager({ createRuntime: () => fakeRuntime });
+  const runtimeRegistry = new WorkspaceRuntimeRegistry({ createManager: async () => manager });
+  const controller = new AgentSessionController({
+    manager, toolMetadata: BUILT_IN_TOOL_METADATA, maxMessageLength: 1000,
+    capabilityResolver: createDefaultCapabilityResolver(), workspace: defaultWs,
+    workspaceManager, metadataStore, runtimeRegistry, attachmentContextResolver: attachmentResolver,
+  });
+  const publicConfig = {
+    enabled: true, workspaceBase, ownershipRoot, cookieName: "snn_agent_owner", cookieSecure: false,
+    sessionTtlMs: 24 * 60 * 60 * 1000,
+    limits: { maxSessionsGlobal: 100, maxSessionsPerOwner: 10, maxActiveRunsGlobal: 20, maxActiveRunsPerOwner: 3, maxActiveWorkspaces: 100 },
+  };
+  const config = {
+    host: "127.0.0.1", port: 0, allowedOrigins: ["https://snnai.cn"],
+    upstreamBaseUrl: "http://127.0.0.1:8000/v1", upstreamApiKey: "", model: "test-model",
+    statusTimeoutMs: 40, chatConnectTimeoutMs: 40, streamIdleTimeoutMs: 40, maxOutputTokens: 128, maxBodyBytes: 65536, systemPrompt: "test",
+    agent: { enabled: true, host: "127.0.0.1", port: 0, maxBodyBytes: 16384, messageMaxLength: 16384 },
+    publicAgent: publicConfig, webSearch: null,
+  };
+  const bff = createPublicAgentBff({
+    config, publicConfig, controller, workspaceManager, metadataStore, runtimeRegistry,
+    ingestionService: ingestion, ownershipStore, workspaceBase,
+    logger: { info() {}, error() {}, warn() {} },
+  });
+  const server = createAiNodeServer(config, { publicBff: bff, logger: { info() {}, error() {} }, fetchImpl: async () => new Response(JSON.stringify({ data: [{ id: "test-model" }] })) });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r, rej) => server.close((e) => (e ? rej(e) : r()))));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const origin = "https://snnai.cn";
+
+  // 1. Renewed before sweep confirms: file, metadata, and ownership must survive
+  const created = await fetch(`${baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  const sid = (await created.json()).sessionId;
+  const cookie = created.headers.get("set-cookie").split(";")[0];
+  const up = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files`, {
+    method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "renewed.txt" }, body: "RENEWED_CONTENT",
+  });
+  const fileId = (await up.json()).file.fileId;
+  const oldIso = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+  const oldRec = await ownershipStore.get(sid);
+  await writeFile(join(ownershipRoot, `${sid}.json`), JSON.stringify({ ...oldRec, lastAccessAt: oldIso }));
+
+  pauseSweepOnSid = sid;
+  pauseOnce = true;
+  const sweepTask = bff.maybeSweep({ force: true });
+  await sweepPaused;
+
+  // An upload must not be acknowledged while the sweep can still claim its session.
+  const uploadDuringSweep = () => fetch(`${baseUrl}/api/agent/sessions/${sid}/files`, {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "retry.txt" },
+    body: "SAVED_ON_RETRY",
+  });
+  failNextRenewal = true;
+  const rejected = await uploadDuringSweep();
+  assert.equal(rejected.status, 503);
+  assert.equal((await rejected.json()).error.code, "AGENT_SESSION_RENEWAL_FAILED");
+
+  const dlDuringPause = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${fileId}`, { headers: { origin, cookie } });
+  assert.equal(dlDuringPause.status, 200);
+  assert.equal(await dlDuringPause.text(), "RENEWED_CONTENT");
+  const diskAfterRenew = JSON.parse(await fsReadFile(join(ownershipRoot, `${sid}.json`), "utf8"));
+  assert.ok(Date.parse(diskAfterRenew.lastAccessAt) > Date.parse(oldIso));
+
+  const retried = await uploadDuringSweep();
+  assert.equal(retried.status, 201);
+  const retriedId = (await retried.json()).file.fileId;
+  releaseSweep();
+  await sweepTask;
+
+  const saved = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${retriedId}`, { headers: { origin, cookie } });
+  assert.equal(saved.status, 200);
+  assert.equal(await saved.text(), "SAVED_ON_RETRY");
+  const dlAfterSweep = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${fileId}`, { headers: { origin, cookie } });
+  assert.equal(dlAfterSweep.status, 200);
+  assert.equal(await dlAfterSweep.text(), "RENEWED_CONTENT");
+  assert.ok((await metadataStore.get(sid)).workspaceId);
+
+  // 2. Sweep claims expiry first (paused right after ownership rm, before workspace cleanup) -> GET returns consistent 404
+  const created2 = await fetch(`${baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  const sid2 = (await created2.json()).sessionId;
+  const cookie2 = created2.headers.get("set-cookie").split(";")[0];
+  const up2 = await fetch(`${baseUrl}/api/agent/sessions/${sid2}/files`, {
+    method: "POST", headers: { origin, cookie: cookie2, "content-type": "application/octet-stream", "x-snn-file-name": "doomed.txt" }, body: "DOOMED",
+  });
+  const fileId2 = (await up2.json()).file.fileId;
+  const meta2 = await metadataStore.get(sid2);
+  const oldRec2 = await ownershipStore.get(sid2);
+  await writeFile(join(ownershipRoot, `${sid2}.json`), JSON.stringify({ ...oldRec2, lastAccessAt: oldIso }));
+
+  // First release lock from GET by pausing in sweepExpired after rm, while verifying GET fails outside lock wait
+  const origDispose = runtimeRegistry.dispose.bind(runtimeRegistry);
+  let releaseCleanupPause;
+  let signalCleanupPaused;
+  const cleanupPaused = new Promise((resolve) => { signalCleanupPaused = resolve; });
+  const allowCleanupResume = new Promise((resolve) => { releaseCleanupPause = resolve; });
+  runtimeRegistry.dispose = async (wsId) => {
+    if (wsId === meta2.workspaceId) {
+      signalCleanupPaused();
+      await allowCleanupResume;
+    }
+    return origDispose(wsId);
+  };
+
+  const sweepTask2 = bff.maybeSweep({ force: true });
+  await cleanupPaused;
+
+  const dlAfterClaim = await fetch(`${baseUrl}/api/agent/sessions/${sid2}/files/${fileId2}`, { headers: { origin, cookie: cookie2 } });
+  assert.equal(dlAfterClaim.status, 404);
+  releaseCleanupPause();
+  await sweepTask2;
+
+  assert.equal((await fetch(`${baseUrl}/api/agent/sessions/${sid2}/files/${fileId2}`, { headers: { origin, cookie: cookie2 } })).status, 404);
+  await assert.rejects(() => metadataStore.get(sid2), { code: "AGENT_SESSION_METADATA_NOT_FOUND" });
+  const { stat: fsStatCheck } = await import("node:fs/promises");
+  await assert.rejects(() => fsStatCheck(join(workspaceBase, meta2.workspaceId)), { code: "ENOENT" });
 });

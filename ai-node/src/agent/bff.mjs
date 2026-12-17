@@ -235,22 +235,51 @@ export function equalHashes(a, b) {
 export class PublicAgentOwnershipStore {
   #cache = new Map();
   #issues = new Map();
+  #sessionLocks = new Map();
   #seeded = false;
   #io;
+  #now;
   #onDiagnostic;
 
-  constructor(root, { io = {}, onDiagnostic } = {}) {
+  constructor(root, { io = {}, now = Date.now, onDiagnostic } = {}) {
     if (typeof root !== "string" || root.length === 0) throw new TypeError("ownership root is required");
     this.root = root;
     this.#io = { link, mkdir, readdir, readFile, rename, rm, writeFile, ...io };
+    this.#now = typeof now === "function" ? now : Date.now;
     this.#onDiagnostic = typeof onDiagnostic === "function" ? onDiagnostic : null;
+  }
+
+  async #withSessionLock(sessionId, fn) {
+    const prev = this.#sessionLocks.get(sessionId) ?? Promise.resolve();
+    const tail = prev.catch(() => {}).then(fn);
+    this.#sessionLocks.set(sessionId, tail);
+    try {
+      return await tail;
+    } finally {
+      if (this.#sessionLocks.get(sessionId) === tail) {
+        this.#sessionLocks.delete(sessionId);
+      }
+    }
+  }
+
+  #setCacheIfNewer(sessionId, record) {
+    const existing = this.#cache.get(sessionId);
+    if (existing) {
+      const nextMs = Date.parse(record.lastAccessAt);
+      const existingMs = Date.parse(existing.lastAccessAt);
+      if (Number.isFinite(nextMs) && Number.isFinite(existingMs) && nextMs < existingMs) {
+        return existing;
+      }
+    }
+    this.#cache.set(sessionId, record);
+    return record;
   }
 
   listIssues() {
     return Object.freeze([...this.#issues.values()]);
   }
 
-  #recordIssue(sessionId, kind, code, observedAt = Date.now()) {
+  #recordIssue(sessionId, kind, code, observedAt = this.#now()) {
     const issue = Object.freeze({ sessionId, kind, code, observedAt });
     this.#issues.set(sessionId, issue);
     try { this.#onDiagnostic?.(issue); } catch {}
@@ -280,7 +309,7 @@ export class PublicAgentOwnershipStore {
         }
         try {
           const rec = normalizeOwnership(JSON.parse(text));
-          this.#cache.set(rec.sessionId, rec);
+          this.#setCacheIfNewer(rec.sessionId, rec);
           this.#issues.delete(rec.sessionId);
         } catch (error) {
           this.#recordIssue(sessionId, "corrupt_record", typeof error?.code === "string" ? error.code : "AGENT_OWNERSHIP_CORRUPT");
@@ -296,40 +325,7 @@ export class PublicAgentOwnershipStore {
     }
   }
 
-  async create(sessionId, ownerTokenHash) {
-    assertOwnershipSessionId(sessionId);
-    if (typeof ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(ownerTokenHash)) throw new TypeError("ownerTokenHash must be SHA-256 hex");
-    const record = Object.freeze({
-      schemaVersion: OWNERSHIP_VERSION,
-      sessionId,
-      ownerTokenHash,
-      createdAt: new Date().toISOString(),
-      lastAccessAt: new Date().toISOString(),
-    });
-    await this.#io.mkdir(this.root, { recursive: true });
-    const target = this.#path(sessionId);
-    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-    try {
-      await this.#io.writeFile(tmp, JSON.stringify(record), { encoding: "utf8", flag: "wx" });
-      try {
-        await this.#io.link(tmp, target);
-      } catch (error) {
-        await this.#io.rm(tmp, { force: true }).catch(() => {});
-        if (error?.code === "EEXIST") throw Object.assign(new Error("Ownership already exists"), { code: "AGENT_OWNERSHIP_EXISTS" });
-        throw error;
-      }
-      await this.#io.rm(tmp, { force: true });
-    } catch (error) {
-      await this.#io.rm(tmp, { force: true }).catch(() => {});
-      throw error;
-    }
-    this.#cache.set(sessionId, record);
-    this.#issues.delete(sessionId);
-    return record;
-  }
-
-  async get(sessionId) {
-    assertOwnershipSessionId(sessionId);
+  async #readRecordUnlocked(sessionId) {
     let text;
     try { text = await this.#io.readFile(this.#path(sessionId), "utf8"); }
     catch (error) {
@@ -343,7 +339,8 @@ export class PublicAgentOwnershipStore {
     }
     try {
       const record = normalizeOwnership(JSON.parse(text));
-      this.#cache.set(sessionId, record);
+      if (record.sessionId !== sessionId) throw invalidOwnership();
+      this.#setCacheIfNewer(sessionId, record);
       this.#issues.delete(sessionId);
       return record;
     } catch (error) {
@@ -354,14 +351,69 @@ export class PublicAgentOwnershipStore {
     }
   }
 
-  async verify(sessionId, presentedToken) {
-    let record;
-    try { record = await this.get(sessionId); }
-    catch (error) {
-      if (error?.code === "AGENT_SESSION_NOT_FOUND" || error?.code === "AGENT_OWNERSHIP_CORRUPT") {
-        throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+  async #writeTouchUnlocked(sessionId, record) {
+    const updated = normalizeOwnership({ ...record, lastAccessAt: new Date(this.#now()).toISOString() });
+    const target = this.#path(sessionId);
+    const tmp = `${target}.${process.pid}.${randomUUID()}.touch.tmp`;
+    try {
+      await this.#io.writeFile(tmp, JSON.stringify(updated), { encoding: "utf8" });
+      await this.#io.rename(tmp, target);
+      this.#setCacheIfNewer(sessionId, updated);
+      this.#issues.delete(sessionId);
+      return updated;
+    } catch (error) {
+      await this.#io.rm(tmp, { force: true }).catch(() => {});
+      if (error?.code === "ENOENT") {
+        this.#cache.delete(sessionId);
+        this.#issues.delete(sessionId);
       }
       throw error;
+    }
+  }
+
+  async create(sessionId, ownerTokenHash) {
+    assertOwnershipSessionId(sessionId);
+    if (typeof ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(ownerTokenHash)) throw new TypeError("ownerTokenHash must be SHA-256 hex");
+    return this.#withSessionLock(sessionId, async () => {
+      const nowIso = new Date(this.#now()).toISOString();
+      const record = Object.freeze({
+        schemaVersion: OWNERSHIP_VERSION,
+        sessionId,
+        ownerTokenHash,
+        createdAt: nowIso,
+        lastAccessAt: nowIso,
+      });
+      await this.#io.mkdir(this.root, { recursive: true });
+      const target = this.#path(sessionId);
+      const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await this.#io.writeFile(tmp, JSON.stringify(record), { encoding: "utf8", flag: "wx" });
+        try {
+          await this.#io.link(tmp, target);
+        } catch (error) {
+          await this.#io.rm(tmp, { force: true }).catch(() => {});
+          if (error?.code === "EEXIST") throw Object.assign(new Error("Ownership already exists"), { code: "AGENT_OWNERSHIP_EXISTS" });
+          throw error;
+        }
+        await this.#io.rm(tmp, { force: true });
+      } catch (error) {
+        await this.#io.rm(tmp, { force: true }).catch(() => {});
+        throw error;
+      }
+      this.#cache.set(sessionId, record);
+      this.#issues.delete(sessionId);
+      return record;
+    });
+  }
+
+  async get(sessionId) {
+    assertOwnershipSessionId(sessionId);
+    return this.#readRecordUnlocked(sessionId);
+  }
+
+  async verify(sessionId, presentedToken, { touch = false } = {}) {
+    if (typeof sessionId !== "string" || !SESSION_ID_RE.test(sessionId)) {
+      throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
     }
     if (typeof presentedToken !== "string" || presentedToken.length === 0) {
       throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
@@ -370,37 +422,52 @@ export class PublicAgentOwnershipStore {
     try { presentedHash = hashOwnerToken(presentedToken); } catch {
       throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
     }
-    if (!equalHashes(record.ownerTokenHash, presentedHash)) {
-      throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
-    }
-    return record;
+    return this.#withSessionLock(sessionId, async () => {
+      let record;
+      try { record = await this.#readRecordUnlocked(sessionId); }
+      catch (error) {
+        if (error?.code === "AGENT_SESSION_NOT_FOUND" || error?.code === "AGENT_OWNERSHIP_CORRUPT") {
+          throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+        }
+        throw error;
+      }
+      if (!equalHashes(record.ownerTokenHash, presentedHash)) {
+        throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+      }
+      if (!touch) return record;
+      try {
+        return await this.#writeTouchUnlocked(sessionId, record);
+      } catch (error) {
+        if (error?.code === "ENOENT") {
+          throw Object.assign(new Error("Agent session is not available"), { code: "AGENT_SESSION_NOT_FOUND" });
+        }
+        // A failed renewal leaves the session eligible for deletion by a concurrent sweep.
+        throw Object.assign(new Error("Session renewal failed", { cause: error }), {
+          status: 503,
+          code: "AGENT_SESSION_RENEWAL_FAILED",
+        });
+      }
+    });
   }
 
   async touch(sessionId) {
     assertOwnershipSessionId(sessionId);
-    let record = this.#cache.get(sessionId);
-    if (!record) {
-      try { record = await this.get(sessionId); }
+    return this.#withSessionLock(sessionId, async () => {
+      let record;
+      try { record = await this.#readRecordUnlocked(sessionId); }
       catch { return; }
-    }
-    const updated = normalizeOwnership({ ...record, lastAccessAt: new Date().toISOString() });
-    const target = this.#path(sessionId);
-    const tmp = `${target}.${process.pid}.${Date.now()}.touch.tmp`;
-    try {
-      await this.#io.writeFile(tmp, JSON.stringify(updated), { encoding: "utf8" });
-      await this.#io.rename(tmp, target);
-      this.#cache.set(sessionId, updated);
-      this.#issues.delete(sessionId);
-    } catch {
-      await this.#io.rm(tmp, { force: true }).catch(() => {});
-    }
+      try { await this.#writeTouchUnlocked(sessionId, record); }
+      catch {}
+    });
   }
 
   async delete(sessionId) {
     assertOwnershipSessionId(sessionId);
-    this.#cache.delete(sessionId);
-    this.#issues.delete(sessionId);
-    await this.#io.rm(this.#path(sessionId), { force: true });
+    return this.#withSessionLock(sessionId, async () => {
+      this.#cache.delete(sessionId);
+      this.#issues.delete(sessionId);
+      await this.#io.rm(this.#path(sessionId), { force: true });
+    });
   }
 
   async countAll() {
@@ -433,7 +500,7 @@ export class PublicAgentOwnershipStore {
     return out;
   }
 
-  async sweepExpired(nowMs, ttlMs) {
+  async sweepExpired(nowMs, ttlMs, { claim = false } = {}) {
     const expired = [];
     try {
       const files = await this.#io.readdir(this.root);
@@ -469,12 +536,52 @@ export class PublicAgentOwnershipStore {
           continue;
         }
         if (Number.isFinite(ttlMs) && ttlMs > 0 && nowMs - last > ttlMs) {
-          this.#issues.delete(rec.sessionId);
-          expired.push(rec.sessionId);
-          this.#cache.delete(rec.sessionId);
+          const claimed = await this.#withSessionLock(sessionId, async () => {
+            let freshText;
+            try {
+              freshText = await this.#io.readFile(full, "utf8");
+            } catch (error) {
+              if (error?.code === "ENOENT") {
+                this.#cache.delete(sessionId);
+                this.#issues.delete(sessionId);
+                return false;
+              }
+              this.#recordIssue(sessionId, "transient_read_error", typeof error?.code === "string" ? error.code : "READ_ERROR", nowMs);
+              return false;
+            }
+            let freshRec;
+            let freshLast;
+            try {
+              freshRec = normalizeOwnership(JSON.parse(freshText));
+              if (freshRec.sessionId !== sessionId) throw invalidOwnership();
+              freshLast = Date.parse(freshRec.lastAccessAt);
+              if (!Number.isFinite(freshLast)) throw invalidOwnership();
+            } catch (error) {
+              this.#cache.delete(sessionId);
+              this.#recordIssue(sessionId, "corrupt_record", typeof error?.code === "string" ? error.code : "AGENT_OWNERSHIP_CORRUPT", nowMs);
+              return false;
+            }
+            if (nowMs - freshLast <= ttlMs) {
+              this.#issues.delete(sessionId);
+              this.#setCacheIfNewer(sessionId, freshRec);
+              return false;
+            }
+            if (claim) {
+              try {
+                await this.#io.rm(full, { force: true });
+              } catch (error) {
+                this.#recordIssue(sessionId, "transient_delete_error", typeof error?.code === "string" ? error.code : "DELETE_ERROR", nowMs);
+                return false;
+              }
+            }
+            this.#issues.delete(sessionId);
+            this.#cache.delete(sessionId);
+            return true;
+          });
+          if (claimed) expired.push(sessionId);
         } else {
           this.#issues.delete(rec.sessionId);
-          this.#cache.set(rec.sessionId, rec);
+          this.#setCacheIfNewer(rec.sessionId, rec);
         }
       }
     } catch (error) {
@@ -538,7 +645,7 @@ export function createPublicAgentBff({
     if (!force && now - lastSweepMs < SWEEP_INTERVAL_MS) return;
     lastSweepMs = now;
     try {
-      const expired = await ownershipStore.sweepExpired(now, ttlMs);
+      const expired = await ownershipStore.sweepExpired(now, ttlMs, { claim: true });
       for (const sessionId of expired) {
         try { await cleanupSession(sessionId, { silent: true }); } catch {}
       }
@@ -843,10 +950,11 @@ export function createPublicAgentBff({
       if (!originInfo.allowed) { sendJson(response, 403, { error: { code: "FORBIDDEN_ORIGIN", message: "Origin is not allowed" } }, originInfo); return true; }
       const token = getOwnerToken(request);
       if (!token) { sendError(response, Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" }), originInfo, path); return true; }
+      // A storage failure must not prevent the owner from stopping a running task.
       try { await ownershipStore.verify(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
-      await ownershipStore.touch(sessionId).catch(() => {});
       try {
         await controller.cancel(sessionId, runId);
+        await ownershipStore.touch(sessionId);
         sendJson(response, 202, { sessionId, runId, status: "cancellation_requested" }, originInfo);
       } catch (e) { sendError(response, e, originInfo, path); }
       return true;
@@ -885,8 +993,7 @@ export function createPublicAgentBff({
         sendError(response, Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" }), originInfo, path);
         return true;
       }
-      try { await ownershipStore.verify(sessionId, uploadToken); } catch (e) { sendError(response, e, originInfo, path); return true; }
-      await ownershipStore.touch(sessionId).catch(() => {});
+      try { await ownershipStore.verify(sessionId, uploadToken, { touch: true }); } catch (e) { sendError(response, e, originInfo, path); return true; }
       await maybeSweep();
       if (!chunkedUploads) {
         sendError(response, Object.assign(new Error("Upload was not found"), { status: 404, code: "AGENT_UPLOAD_NOT_FOUND" }), originInfo, path);
@@ -943,8 +1050,7 @@ export function createPublicAgentBff({
         sendError(response, Object.assign(new Error("Agent session is not available"), { status: 404, code: "AGENT_SESSION_NOT_FOUND" }), originInfo, path);
         return true;
       }
-      try { await ownershipStore.verify(sessionId, token); } catch (e) { sendError(response, e, originInfo, path); return true; }
-      await ownershipStore.touch(sessionId).catch(() => {});
+      try { await ownershipStore.verify(sessionId, token, { touch: true }); } catch (e) { sendError(response, e, originInfo, path); return true; }
       await maybeSweep();
 
       if (sub === "files") {

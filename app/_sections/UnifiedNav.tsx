@@ -144,6 +144,12 @@ export function Nav(){
  const isMember=visitedLabs.length>0;
  const latestLab=isMember?visitedLabs[visitedLabs.length-1]:'/join/interview';
  const contextLabel=isMember?`继续：${LAB_RESUME_LABELS[latestLab]??'实验'}`:'参加入社笔试';
+ const isMainLinkActive=(href:string)=>href==='/learn/neural-networks'
+  ?path.startsWith('/learn/')
+  :href==='/play/rocket'
+   ?path.startsWith('/play/rocket')
+   :path===href;
+ const hasActiveMainLink=links.some(([href])=>isMainLinkActive(href));
 
  return <header ref={shell} className={s.shell} data-site-shell data-lab={lab}>
   <div className={s.bar}>
@@ -158,14 +164,10 @@ export function Nav(){
 
    <nav id="site-navigation" aria-label="主导航" className={s.links}>
     {links.map(([href,label])=>{
-     const active=href==='/learn/neural-networks'
-      ?path.startsWith('/learn/')
-      :href==='/play/rocket'
-       ?path.startsWith('/play/rocket')
-       :path===href;
+     const active=isMainLinkActive(href);
      return <IntentLink href={href} key={href} aria-current={active?'page':undefined} onClick={closeMenu}>{label}</IntentLink>;
     })}
-    <IntentLink href={latestLab} className={s.mobileExtra} aria-current={path===latestLab?'page':undefined} onClick={closeMenu}>{contextLabel}</IntentLink>
+    <IntentLink href={latestLab} className={s.mobileExtra} aria-current={!hasActiveMainLink&&path===latestLab?'page':undefined} onClick={closeMenu}>{contextLabel}</IntentLink>
    </nav>
 
    <div className={s.rightGroup}>

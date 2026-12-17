@@ -46,7 +46,7 @@ body:has([data-site-shell][data-lab=true]) { --snn-shell-height: 102px; }
   align-items: center;
   gap: calc(var(--snn-inline-step) * 4);
   min-height: var(--snn-control-size);
-  padding: 0 calc(var(--snn-inline-step) * 6);
+  padding: 0 calc(var(--snn-cw) * 3);
   border: 1px solid var(--border-default);
   border-radius: 999px;
   font-size: var(--snn-type-body);
@@ -80,10 +80,6 @@ button:disabled { opacity: .45; }
 
 html { font-size: var(--snn-type-body); }
 pre { tab-size: 2; }
-.button { min-height: var(--snn-control-size); padding-inline: calc(var(--snn-cw) * 3); }
-.button-primary { background: var(--snn-control); color: var(--snn-control-text); border-color: transparent; box-shadow: var(--shadow-button); }
-.button-primary:hover { background: var(--snn-control-hover); }
-.button:active { transform: translateY(1px); }
 @media (prefers-reduced-transparency: reduce) {
   .snn-nav-pending {
     background: var(--surface-1);

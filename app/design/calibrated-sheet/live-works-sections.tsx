@@ -3,6 +3,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import IntentLink from '../../_sections/IntentLink';
 import { activities } from '../../_sections/data';
+import {
+  NEWS_TOPICS,
+  formatBeijingDate,
+  formatBeijingDateTime,
+  type NewsApiErrorResponse,
+  type NewsApiResponse,
+  type NewsItem,
+  type NewsTopic,
+} from '../../../lib/news/feed';
 import type { Policy } from '../../../lib/rocket/physics.mjs';
 import s from './calibrated-sheet.module.css';
 
@@ -25,29 +34,14 @@ type RocketSim = {
   result: string | null;
 };
 
-type NewsTopic = 'ai' | 'robotics' | 'chips' | 'devtools';
-
-type NewsPreviewItem = {
-  id: string;
-  title: string;
-  url: string;
-  publishedAt: string;
-  author: string;
-  summary: string;
-  topics: NewsTopic[];
-};
-
 type NewsPreviewState =
   | { status: 'loading' }
-  | { status: 'ready'; items: NewsPreviewItem[]; updatedAt: string | null }
-  | { status: 'fallback' };
+  | { status: 'ready'; items: NewsItem[]; updatedAt: string | null; stale: boolean; notice: string | null }
+  | { status: 'unavailable'; message: string };
 
-const TOPIC_LABELS: Record<NewsTopic, string> = {
-  ai: 'AI',
-  robotics: '机器人',
-  chips: '芯片',
-  devtools: '开发工具',
-};
+const TOPIC_LABELS: Record<NewsTopic, string> = Object.fromEntries(
+  NEWS_TOPICS.map((topic) => [topic.key, topic.shortLabel]),
+) as Record<NewsTopic, string>;
 
 const ACTIVITY_LABELS = ['技术分享', '项目冲刺', '开放交流'];
 
@@ -59,27 +53,16 @@ const COURSE_MILESTONES = [
   { num: '第 13 课', label: '用 ReLU 折出曲线', href: '/learn/neural-networks#nonlinear-space' },
 ];
 
-function formatNewsDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
+const DEFAULT_STALE_NOTICE = '上游订阅源暂时不可用，当前展示最近一次成功获取的资讯列表。';
+const DEFAULT_UNAVAILABLE_MESSAGE = '科技资讯订阅源暂时不可用，请稍后再试。';
 
-function formatNewsTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
+function formatNewsPreviewUpdated(updatedAt: string | null, stale: boolean): string {
+  const valid = updatedAt && Number.isFinite(Date.parse(updatedAt));
+  if (valid) {
+    const formatted = formatBeijingDateTime(updatedAt);
+    return stale ? `上次更新 ${formatted}` : `更新于 ${formatted}`;
+  }
+  return stale ? '最近一次缓存列表' : '精选订阅已同步';
 }
 
 function simulateEnergyPpo(model: Policy, physics: PhysicsMod): RocketSim {
@@ -120,7 +103,7 @@ export function CalibratedFooter({
     <div className={s.mainWrap} style={{ paddingBottom: 0 }}>
       <footer className={s.footer}>
         <strong>SNN</strong>
-        <span className={s.footerSub}>{footerSubtitle}</span>
+        <span>{footerSubtitle}</span>
         <a href="mailto:1074897559@qq.com">联系邮箱</a>
         <a href="https://github.com/PtPPPPP" target="_blank" rel="noreferrer">
           GitHub ↗
@@ -171,26 +154,32 @@ export default function LiveWorksSections({
       signal: controller.signal,
     })
       .then(async (res) => {
-        if (!res.ok) throw new Error('news unavailable');
-        const payload = (await res.json()) as {
-          ok?: boolean;
-          updatedAt?: string | null;
-          items?: NewsPreviewItem[];
-        };
+        let payload: NewsApiResponse | NewsApiErrorResponse | null = null;
+        try {
+          payload = (await res.json()) as NewsApiResponse | NewsApiErrorResponse;
+        } catch {
+          payload = null;
+        }
         if (controller.signal.aborted) return;
-        if (payload?.ok && Array.isArray(payload.items) && payload.items.length > 0) {
+        if (res.ok && payload && payload.ok && Array.isArray(payload.items)) {
           setNewsState({
             status: 'ready',
             items: payload.items.slice(0, 4),
             updatedAt: payload.updatedAt ?? null,
+            stale: Boolean(payload.stale),
+            notice: typeof payload.notice === 'string' && payload.notice.trim() ? payload.notice.trim() : null,
           });
         } else {
-          setNewsState({ status: 'fallback' });
+          const message =
+            payload && !payload.ok && typeof payload.message === 'string' && payload.message.trim()
+              ? payload.message.trim()
+              : DEFAULT_UNAVAILABLE_MESSAGE;
+          setNewsState({ status: 'unavailable', message });
         }
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return;
-        setNewsState({ status: 'fallback' });
+        setNewsState({ status: 'unavailable', message: DEFAULT_UNAVAILABLE_MESSAGE });
       });
     return () => controller.abort();
   }, []);
@@ -230,18 +219,18 @@ export default function LiveWorksSections({
             <span className={s.sectionCode}>科技资讯</span>
             <h2 id="news-briefing-title">前沿动态，每日速览</h2>
           </div>
-          <IntentLink href="/news" className={s.sectionLink}>
+          <IntentLink href="/news" className={s.btnLink}>
             查看全部资讯 ›
           </IntentLink>
         </div>
 
         <div className={s.newsCard}>
           {newsState.status === 'loading' && (
-            <div className={s.newsSkeletonList} aria-label="正在读取近期科技资讯">
+            <div className={s.newsSkeleton} aria-label="正在读取近期科技资讯">
               {[0, 1, 2].map((key) => (
-                <div key={key} className={s.newsSkeletonRow}>
-                  <span className={s.skeletonShort} />
-                  <span className={s.skeletonTitle} />
+                <div key={key}>
+                  <span />
+                  <span />
                 </div>
               ))}
             </div>
@@ -249,45 +238,66 @@ export default function LiveWorksSections({
 
           {newsState.status === 'ready' && (
             <>
-              <div className={s.newsList}>
-                {newsState.items.map((item) => (
-                  <a
-                    key={item.id}
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={s.newsRow}
-                  >
-                    <div className={s.newsRowMain}>
-                      <div className={s.newsMeta}>
-                        <span>{item.author}</span>
-                        {formatNewsDate(item.publishedAt) && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <time dateTime={item.publishedAt}>{formatNewsDate(item.publishedAt)}</time>
-                          </>
-                        )}
-                        {item.topics.length > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className={s.newsTopicText}>
-                              {item.topics.map((t) => TOPIC_LABELS[t]).join(' / ')}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                      <h3>{item.title}</h3>
-                      {item.summary && <p>{item.summary}</p>}
-                    </div>
-                    <span className={s.newsRowAction} aria-hidden="true">
-                      阅读 ›
-                    </span>
-                  </a>
-                ))}
-              </div>
-              <div className={s.newsCardFooter}>
-                <span className={s.newsUpdated}>
-                  {newsState.updatedAt ? `更新于 ${formatNewsTime(newsState.updatedAt)}` : '精选订阅实时同步'}
+              {newsState.stale && (
+                <div className={s.newsStaleNotice} role="status">
+                  <strong>缓存展示中：</strong>
+                  <span>{newsState.notice ?? DEFAULT_STALE_NOTICE}</span>
+                </div>
+              )}
+              {newsState.items.length > 0 ? (
+                <div className={s.newsList}>
+                  {newsState.items.map((item) => {
+                    const formattedDate = formatBeijingDate(item.publishedAt);
+                    return (
+                      <a
+                        key={item.id}
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={s.newsRow}
+                      >
+                        <div>
+                          <div className={s.newsMeta}>
+                            <span>{item.author}</span>
+                            {formattedDate !== '日期未知' && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <time dateTime={item.publishedAt}>{formattedDate}</time>
+                              </>
+                            )}
+                            {item.topics.length > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <b>
+                                  {item.topics.map((t) => TOPIC_LABELS[t]).join(' / ')}
+                                </b>
+                              </>
+                            )}
+                          </div>
+                          <h3>{item.title}</h3>
+                          {item.summary && <p>{item.summary}</p>}
+                        </div>
+                        <span aria-hidden="true">
+                          阅读 ›
+                        </span>
+                      </a>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className={s.newsFallback}>
+                  <div>
+                    <h3>近期精选列表暂无匹配条目</h3>
+                    <p>当前订阅中没有命中 AI、机器人、芯片或开发工具主题的文章，可前往资讯页刷新查看。</p>
+                  </div>
+                  <IntentLink href="/news" className={s.btnPrimary}>
+                    进入科技资讯 →
+                  </IntentLink>
+                </div>
+              )}
+              <div className={s.newsFoot}>
+                <span>
+                  {formatNewsPreviewUpdated(newsState.updatedAt, newsState.stale)}
                 </span>
                 <IntentLink href="/news" className={s.btnLink}>
                   按 AI / 机器人 / 芯片 / 开发工具筛选 ›
@@ -296,11 +306,11 @@ export default function LiveWorksSections({
             </>
           )}
 
-          {newsState.status === 'fallback' && (
-            <div className={s.newsFallback}>
+          {newsState.status === 'unavailable' && (
+            <div className={s.newsFallback} role="status">
               <div>
-                <h3>聚焦 AI、机器人、芯片与开发工具的每日精选报道</h3>
-                <p>从 Elsewhere 公开订阅自动去重筛选，按技术主题归类，适合社团成员快速浏览行业进展。</p>
+                <h3>暂时无法读取最新科技资讯</h3>
+                <p>{newsState.message}</p>
               </div>
               <IntentLink href="/news" className={s.btnPrimary}>
                 进入科技资讯 →
@@ -330,7 +340,7 @@ export default function LiveWorksSections({
               <span className={s.subtleMeta}>50m 初始高度</span>
             </div>
 
-            <div className={s.rocketStage}>
+            <div className={s.stage}>
               {rocketError ? (
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--sheet-muted)' }}>{rocketError}</p>
               ) : !sim || !trajectory ? (
@@ -410,15 +420,15 @@ export default function LiveWorksSections({
                   </svg>
 
                   <div className={s.telemetryRow}>
-                    <div className={s.telemetryCell}>
+                    <div>
                       <span>着陆垂速 |v|</span>
                       <strong>{sim.landingV.toFixed(2)} m/s</strong>
                     </div>
-                    <div className={s.telemetryCell}>
+                    <div>
                       <span>剩余燃料</span>
                       <strong>{sim.remainingFuel.toFixed(2)} kg</strong>
                     </div>
-                    <div className={s.telemetryCell}>
+                    <div>
                       <span>状态结果</span>
                       <strong>{sim.result === 'success' ? '安全着陆' : sim.result ?? '完成'}</strong>
                     </div>
@@ -448,11 +458,11 @@ export default function LiveWorksSections({
             </div>
 
             <div className={s.aiStage}>
-              <span className={s.aiOverline}>带着实验快照直接提问</span>
-              <div className={s.aiPromptBox}>
+              <span>带着实验快照直接提问</span>
+              <blockquote>
                 “当前线性模型旋转在 +12°，样本 3 和 6 的分数符号刚翻转，但无论怎么转都没法把第 06 节这组同侧点分开——为什么只绕中心转不够？”
-              </div>
-              <p className={s.aiBodyCopy}>
+              </blockquote>
+              <p>
                 课程与火箭实验的实时参数快照可直接移交进 SNN AI 对话，保留思考过程、联网检索与本地会话记录，安静阅读不受干扰。
               </p>
             </div>
@@ -491,7 +501,7 @@ export default function LiveWorksSections({
 
         <div className={s.cadenceRuler}>
           {activities.map((act, index) => (
-            <article key={act.code} className={s.cadenceNode}>
+            <article key={act.code}>
               <span>{ACTIVITY_LABELS[index] ?? '社团活动'}</span>
               <h3>{act.title}</h3>
               <p>{act.detail}</p>
@@ -500,7 +510,7 @@ export default function LiveWorksSections({
         </div>
 
         <div id="join" className={s.dispatchRow}>
-          <div className={s.dispatchCopy}>
+          <div>
             <span className={s.sectionCode}>加入我们</span>
             <h2>带上一个问题，来参加入社笔试。</h2>
             <p>笔试不考死记硬背，重点看你拆解问题、动手验证与表达思路的方式。</p>
@@ -534,7 +544,7 @@ export default function LiveWorksSections({
       {includeFooter && (
         <footer className={s.footer}>
           <strong>SNN</strong>
-          <span className={s.footerSub}>{footerSubtitle}</span>
+          <span>{footerSubtitle}</span>
           <a href="mailto:1074897559@qq.com">联系邮箱</a>
           <a href="https://github.com/PtPPPPP" target="_blank" rel="noreferrer">
             GitHub ↗
