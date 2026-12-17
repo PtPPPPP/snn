@@ -552,3 +552,162 @@ test("Cross-origin Agent base URL overrides relative downloadUrl in file list an
   await expect(previewDownload).toHaveAttribute("href", expectedUrl);
   await expect(previewDownload).toHaveAttribute("download", "notes.md");
 });
+
+test("Agent long streamed reply auto-follows incrementally at 390x844, pauses on manual scroll up, and resumes via button", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sessionId = "snn-agent-77771111-1111-4111-8111-111111111111";
+  await mockAgentStatus(page, true);
+  await page.route("**/api/agent/catalog", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({}) }),
+  );
+  await page.route("**/api/agent/sessions", async (route) => {
+    if (route.request().method() === "POST") {
+      return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ sessionId, status: "created" }) });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ sessions: [{ sessionId }] }) });
+  });
+  await page.route(`**/api/agent/sessions/${sessionId}/files`, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ files: [] }) }),
+  );
+
+  // Intercept runs via window.fetch override in page so SSE chunks arrive in controlled batches
+  await page.addInitScript(() => {
+    const origFetch = window.fetch.bind(window);
+    window.__pushAgentChunk = null;
+    window.__finishAgentStream = null;
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes("/runs") && (init?.method || "GET").toUpperCase() === "POST") {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(`event: run.started\ndata: ${JSON.stringify({ type: "run.started", runId: "snn-run-scroll-1", sessionId: "snn-agent-77771111-1111-4111-8111-111111111111", timestamp: new Date().toISOString() })}\n\n`));
+            window.__pushAgentChunk = (text) => {
+              controller.enqueue(encoder.encode(`event: message.delta\ndata: ${JSON.stringify({ type: "message.delta", runId: "snn-run-scroll-1", sessionId: "snn-agent-77771111-1111-4111-8111-111111111111", payload: { text } })}\n\n`));
+            };
+            window.__finishAgentStream = () => {
+              controller.enqueue(encoder.encode(`event: run.completed\ndata: ${JSON.stringify({ type: "run.completed", runId: "snn-run-scroll-1", sessionId: "snn-agent-77771111-1111-4111-8111-111111111111", timestamp: new Date().toISOString() })}\n\n`));
+              controller.close();
+            };
+          },
+        });
+        return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }
+      return origFetch(input, init);
+    };
+  });
+
+  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("tab", { name: /Agent/ }).click();
+  // Empty Agent state starts at scrollTop === 0
+  const emptyScrollTop = await page.locator('[class*="messages"]').evaluate((el) => el.scrollTop);
+  expect(emptyScrollTop).toBe(0);
+
+  await page.getByTestId("agent-input").fill("请输出长回复测试滚动跟随");
+  await page.getByTestId("agent-send-button").click();
+  await page.waitForFunction(() => typeof window.__pushAgentChunk === "function");
+
+  const distFromBottom = () => page.locator('[class*="messages"]').evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    scrollTop: el.scrollTop,
+    clientHeight: el.clientHeight,
+    distance: el.scrollHeight - el.scrollTop - el.clientHeight,
+  }));
+
+  // Stage 1: Push 25 paragraphs incrementally WITHOUT finishing the stream; assert distance stays ~0 mid-stream
+  for (let i = 0; i < 25; i++) {
+    await page.evaluate((idx) => window.__pushAgentChunk(`第 ${idx + 1} 段：长文本增量内容用于验证移动端长输出时容器自动跟随到底部。\n\n`), i);
+    await page.waitForTimeout(15);
+  }
+  await expect(page.getByTestId("agent-assistant-message").last()).toContainText("第 25 段");
+  const midFollow = await distFromBottom();
+  expect(midFollow.scrollHeight).toBeGreaterThan(midFollow.clientHeight + 300);
+  expect(midFollow.distance).toBeLessThanOrEqual(4);
+
+  // Stage 2: User manually scrolls up mid-stream -> stays put while more chunks arrive, and button appears
+  await page.locator('[class*="messages"]').evaluate((el) => {
+    el.scrollTop = 100;
+    el.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  await page.waitForTimeout(30);
+  const pausedTop = await page.locator('[class*="messages"]').evaluate((el) => el.scrollTop);
+  expect(pausedTop).toBeLessThan(200);
+  await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+
+  for (let i = 25; i < 35; i++) {
+    await page.evaluate((idx) => window.__pushAgentChunk(`第 ${idx + 1} 段：上翻暂停后继续到达的增量内容。\n\n`), i);
+    await page.waitForTimeout(10);
+  }
+  const stillPausedTop = await page.locator('[class*="messages"]').evaluate((el) => el.scrollTop);
+  expect(Math.abs(stillPausedTop - pausedTop)).toBeLessThanOrEqual(5);
+
+  // Stage 3: Click "回到底部" -> resumes following subsequent chunks BEFORE run finishes
+  await page.getByRole("button", { name: "回到底部" }).click();
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[class*="messages"]');
+    return el && (el.scrollHeight - el.scrollTop - el.clientHeight) < 80;
+  });
+  for (let i = 35; i < 45; i++) {
+    await page.evaluate((idx) => window.__pushAgentChunk(`第 ${idx + 1} 段：恢复跟随后的新增输出内容。\n\n`), i);
+    await page.waitForTimeout(15);
+  }
+  await expect(page.getByTestId("agent-assistant-message").last()).toContainText("第 45 段");
+  const resumedFollow = await distFromBottom();
+  expect(resumedFollow.distance).toBeLessThanOrEqual(4);
+
+  // Complete stream
+  await page.evaluate(() => window.__finishAgentStream());
+  await expect(page.getByTestId("agent-send-button")).toBeVisible();
+
+  // Stage 4: Reload history keeps clean scrollable container & shows SNN AI copy with zero Harness labels
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByRole("tab", { name: /Agent/ }).click();
+  await expect(page.getByTestId("agent-assistant-message").last()).toContainText("第 45 段");
+  const allVisibleText = await page.locator("#agent-panel").innerText();
+  expect(allVisibleText).not.toMatch(/harness/i);
+  const labelText = await page.getByTestId("agent-assistant-message").first().locator('[class*="messageLabel"]').innerText();
+  expect(labelText).toContain("SNN AI");
+  expect(labelText).not.toMatch(/harness/i);
+});
+
+test("Agent UI and local fallback catalog replace Harness labels with SNN AI across controls and replies", async ({ page }) => {
+  const sessionId = "snn-agent-77772222-2222-4222-8222-222222222222";
+  let sessionCreated = false;
+  await mockAgentStatus(page, true);
+  // Return 503 on catalog so client exercises local fallback catalog too
+  await page.route("**/api/agent/catalog", (route) => route.fulfill({ status: 503, body: "{}" }));
+  await page.route("**/api/agent/sessions", async (route) => {
+    if (route.request().method() === "POST") {
+      sessionCreated = true;
+      return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ sessionId, status: "created" }) });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ sessions: sessionCreated ? [{ sessionId }] : [] }) });
+  });
+  await page.route(`**/api/agent/sessions/${sessionId}/files`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ files: [] }) }));
+  await page.route(`**/api/agent/sessions/${sessionId}/runs`, (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: `event: run.started\ndata: {"type":"run.started","runId":"snn-run-1","sessionId":"${sessionId}","timestamp":"2026-01-01T00:00:00.000Z"}\n\nevent: message.delta\ndata: {"type":"message.delta","runId":"snn-run-1","sessionId":"${sessionId}","payload":{"text":"已收到"}}\n\nevent: run.completed\ndata: {"type":"run.completed","runId":"snn-run-1","sessionId":"${sessionId}","timestamp":"2026-01-01T00:00:01.000Z"}\n\n`,
+    }),
+  );
+
+  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("tab", { name: /Agent/ }).click();
+  await expect(page.getByTestId("agent-empty")).toBeVisible();
+
+  // Check toolbar accessible names, options, and empty state text have zero "Harness"
+  const toolbar = page.getByRole("region", { name: "SNN AI 助手与技能选择器" });
+  await expect(toolbar).toBeVisible();
+  const optionTexts = await page.getByLabel("选择 SNN AI 技能").locator("option").allInnerTexts();
+  expect(optionTexts.join("\n")).not.toMatch(/harness/i);
+  expect(optionTexts.join("\n")).toContain("SNN 通用全能助手");
+  expect((await page.getByTestId("agent-empty").innerText())).not.toMatch(/harness/i);
+
+  await page.getByTestId("agent-input").fill("你好");
+  await page.getByTestId("agent-send-button").click();
+  const msg = page.getByTestId("agent-assistant-message").last();
+  await expect(msg).toContainText("已收到");
+  await expect(msg).toContainText("SNN AI");
+  expect((await msg.innerText())).not.toMatch(/harness/i);
+});

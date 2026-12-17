@@ -26,7 +26,7 @@ export default function AgentMessage({
       data-testid={isUser ? "agent-user-message" : "agent-assistant-message"}
     >
       <span className={styles.messageLabel}>
-        {isUser ? "YOU" : preset ? `SNN HARNESS · ${preset.badge}` : "SNN AI"}
+        {isUser ? "YOU" : preset ? `SNN AI · ${preset.title}` : "SNN AI"}
       </span>
       {isUser && message.attachments && message.attachments.length > 0 ? (
         <div className={styles.agentMessageAttachments} role="list" aria-label="本条消息附件">

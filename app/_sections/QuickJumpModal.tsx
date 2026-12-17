@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { projects } from './data';
 import s from './QuickJumpModal.module.css';
 
 const QUICK_JUMP_ITEMS = [
@@ -12,13 +11,6 @@ const QUICK_JUMP_ITEMS = [
   { group: '工作台与资讯', title: 'SNN AI · 对话与代码工作台', href: '/ai', meta: '/ai' },
   { group: '工作台与资讯', title: '科技资讯 · AI / 机器人 / 芯片速览', href: '/news', meta: '/news' },
   { group: '社团与招新', title: '参加 SNN 入社笔试', href: '/join/interview', meta: '/join/interview' },
-  ...projects.map((p) => ({
-    group: '学生共创仓库',
-    title: `${p.index} · ${p.title}`,
-    href: p.href,
-    meta: 'GitHub ↗',
-    external: true,
-  })),
 ];
 
 function collectFocusable(container: HTMLElement): HTMLElement[] {
@@ -93,10 +85,6 @@ export default function QuickJumpModal({ onClose }: { onClose: () => void }) {
 
   const runItem = (item: (typeof QUICK_JUMP_ITEMS)[number]) => {
     onClose();
-    if ('external' in item && item.external) {
-      window.open(item.href, '_blank', 'noopener,noreferrer');
-      return;
-    }
     window.location.assign(item.href);
   };
 
@@ -112,7 +100,12 @@ export default function QuickJumpModal({ onClose }: { onClose: () => void }) {
     >
       <div className={s.panel} ref={panelRef}>
         <div className={s.searchRow}>
-          <span className={s.prompt}>&gt;_</span>
+          <span className={s.prompt} aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+          </span>
           <input
             ref={inputRef}
             type="text"
@@ -134,10 +127,10 @@ export default function QuickJumpModal({ onClose }: { onClose: () => void }) {
                 runItem(filteredItems[activeIdx]);
               }
             }}
-            placeholder="输入实验、课程、AI 或项目名..."
+            placeholder="输入实验、课程、资讯或 AI..."
           />
           <button type="button" className={s.esc} onClick={closeAndRestoreFocus}>
-            ESC
+            取消
           </button>
         </div>
         <div className={s.list}>

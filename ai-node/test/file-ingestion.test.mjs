@@ -310,3 +310,151 @@ test("unicode filenames normalize to NFC on upload, survive legacy NFD manifests
   assert.equal((await service.readFile({ workspaceId: legacyWs.id, fileId: id1 })).bytes.toString("utf8"), "nfc-copy");
   assert.equal((await service.readFile({ workspaceId: legacyWs.id, fileId: id2 })).bytes.toString("utf8"), "nfd-copy");
 });
+
+test("live writer exceeding staleLockMs is never stolen, dead-PID lock recovers, and lost-ownership fence blocks stale commit", async (t) => {
+  // 1. Live writer running past staleLockMs (> 30s) must NOT be displaced by a second writer
+  const rootLive = await mkdtemp(join(tmpdir(), "snn-lock-live-"));
+  t.after(() => rm(rootLive, { recursive: true, force: true }));
+  const manager = new WorkspaceManager();
+  const wsLive = await manager.register(rootLive, { id: "snn-workspace-lock-live" });
+
+  let offsetMs = 0;
+  const clock = () => Date.now() + offsetMs;
+  let releaseWriter1;
+  let signalWriter1Entered;
+  const writer1Entered = new Promise((resolve) => { signalWriter1Entered = resolve; });
+  const writer1CanFinish = new Promise((resolve) => { releaseWriter1 = resolve; });
+  let slowRenameStarted = false;
+
+  const svc1 = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    staleLockMs: 30_000,
+    lockTimeoutMs: 400,
+    lockRetryMs: 10,
+    now: clock,
+    io: {
+      rename: async (from, to) => {
+        if (String(to).endsWith(".snn-workspace-files.json") && !slowRenameStarted) {
+          slowRenameStarted = true;
+          signalWriter1Entered();
+          await writer1CanFinish;
+        }
+        return rename(from, to);
+      },
+    },
+  });
+  const svc2 = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    staleLockMs: 30_000,
+    lockTimeoutMs: 80,
+    lockRetryMs: 10,
+    now: clock,
+  });
+
+  const p1 = svc1.ingest({ workspaceId: wsLive.id, originalName: "first.txt", body: body("FIRST_OK") });
+  await writer1Entered;
+  offsetMs += 35_000; // Advance simulated clock past staleLockMs while writer 1 is alive
+  await assert.rejects(() => svc2.ingest({ workspaceId: wsLive.id, originalName: "second.txt", body: body("SECOND_OK") }), (e) => e.code === "AGENT_FILE_BUSY");
+  releaseWriter1();
+  const f1 = await p1;
+  // Now svc2 succeeds normally and BOTH files exist and download intact
+  const f2 = await svc2.ingest({ workspaceId: wsLive.id, originalName: "second.txt", body: body("SECOND_OK") });
+  const list = await svc2.list(wsLive.id);
+  assert.deepEqual(list.map((f) => f.originalName), ["first.txt", "second.txt"]);
+  assert.equal((await svc2.readFile({ workspaceId: wsLive.id, fileId: f1.fileId })).bytes.toString("utf8"), "FIRST_OK");
+  assert.equal((await svc2.readFile({ workspaceId: wsLive.id, fileId: f2.fileId })).bytes.toString("utf8"), "SECOND_OK");
+
+  // 2. Ownership fence prevents a stale writer whose lock was externally replaced from publishing an old manifest
+  const rootFence = await mkdtemp(join(tmpdir(), "snn-lock-fence-"));
+  t.after(() => rm(rootFence, { recursive: true, force: true }));
+  const wsFence = await manager.register(rootFence, { id: "snn-workspace-lock-fence" });
+
+  let pauseBeforeManifest;
+  let signalPaused;
+  const pausedBeforeManifest = new Promise((resolve) => { signalPaused = resolve; });
+  const resumeStaleWriter = new Promise((resolve) => { pauseBeforeManifest = resolve; });
+  let stallFirstManifest = true;
+
+  const writerStale = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    io: {
+      writeFile: async (targetPath, data, opts) => {
+        if (String(targetPath).includes(".snn-workspace-files.json.") && stallFirstManifest) {
+          stallFirstManifest = false;
+          signalPaused();
+          await resumeStaleWriter;
+        }
+        return writeFile(targetPath, data, opts);
+      },
+    },
+  });
+  const writerClean = new FileIngestionService({ workspaceManager: manager, maxUploadBytes: 4096 });
+  const stalePromise = writerStale.ingest({ workspaceId: wsFence.id, originalName: "stale.txt", body: body("STALE_RETRY") });
+  await pausedBeforeManifest;
+
+  // Forcefully simulate lock replacement by an external controller, then commit clean.txt
+  const lockDir = join(rootFence, ".snn-workspace-manifest.lock");
+  await rm(lockDir, { recursive: true, force: true });
+  const cleanFile = await writerClean.ingest({ workspaceId: wsFence.id, originalName: "clean.txt", body: body("CLEAN_KEEP") });
+  pauseBeforeManifest();
+
+  await assert.rejects(() => stalePromise, (e) => e.code === "AGENT_FILE_BUSY");
+  // clean.txt survives intact; retrying stale.txt succeeds and preserves both files
+  const retried = await writerStale.ingest({ workspaceId: wsFence.id, originalName: "stale.txt", body: body("STALE_RETRY") });
+  assert.deepEqual((await writerClean.list(wsFence.id)).map((f) => f.originalName), ["clean.txt", "stale.txt"]);
+  assert.equal((await writerClean.readFile({ workspaceId: wsFence.id, fileId: cleanFile.fileId })).bytes.toString("utf8"), "CLEAN_KEEP");
+  assert.equal((await writerClean.readFile({ workspaceId: wsFence.id, fileId: retried.fileId })).bytes.toString("utf8"), "STALE_RETRY");
+
+  // 3. Dead PID crash recovery reclaims orphaned lock cleanly
+  await mkdir(lockDir);
+  await writeFile(join(lockDir, "owner.json"), JSON.stringify({ token: "crashed-holder", pid: 999999, createdAt: 100 }));
+  const recoverySvc = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    lockTimeoutMs: 200,
+    lockRetryMs: 10,
+    isPidAlive: () => false,
+  });
+  const afterCrash = await recoverySvc.ingest({ workspaceId: wsFence.id, originalName: "recovered.txt", body: body("AFTER_CRASH") });
+  assert.equal((await recoverySvc.readFile({ workspaceId: wsFence.id, fileId: afterCrash.fileId })).bytes.toString("utf8"), "AFTER_CRASH");
+});
+
+test("readFile retries transparently when concurrent save replaces the backing blob mid-read", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "snn-read-race-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manager = new WorkspaceManager();
+  const ws = await manager.register(root, { id: "snn-workspace-read-race" });
+
+  let injectWriter;
+  const writer = new FileIngestionService({ workspaceManager: manager, maxUploadBytes: 4096 });
+  const created = await writer.ingest({ workspaceId: ws.id, originalName: "notes.md", contentType: "text/markdown", body: body("version-one") });
+
+  let triggerConcurrentWrite = true;
+  const racingReader = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: 4096,
+    io: {
+      stat: async (targetPath) => {
+        if (triggerConcurrentWrite && String(targetPath).includes(".snn-upload-")) {
+          triggerConcurrentWrite = false;
+          await injectWriter();
+        }
+        return stat(targetPath);
+      },
+    },
+  });
+  injectWriter = () => writer.writeEditableText({
+    workspaceId: ws.id,
+    virtualPath: "notes.md",
+    content: "version-two-consistent",
+    expected: { kind: "replaceIfVersion", version: created.sha256 },
+  });
+
+  const result = await racingReader.readFile({ workspaceId: ws.id, fileId: created.fileId });
+  assert.equal(result.bytes.toString("utf8"), "version-two-consistent");
+  assert.equal(result.file.size, Buffer.byteLength("version-two-consistent", "utf8"));
+  assert.equal(result.file.sha256, createHash("sha256").update("version-two-consistent").digest("hex"));
+});

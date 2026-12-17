@@ -16,10 +16,10 @@ export function InterviewPageShell({
   return (
     <main className={s.page}>
       <header className={s.intro}>
-        <p className={s.eyebrow}>SNN / MEMBER APPLICATION</p>
+        <p className={s.eyebrow}>SNN 招新</p>
         <div className={s.titleRow}>
           <h1>入社笔试</h1>
-          <span className={s.count}>[ 12 题 / 100 分 ]</span>
+          <span className={s.count}>12 题 · 100 分</span>
         </div>
         <p className={s.lead}>既看基础知识，也看你如何判断 AI 的结果、验证问题并完成交付。</p>
         <div className={s.guide}>
@@ -36,7 +36,7 @@ export function InterviewPageShell({
           </p>
         </div>
         <Link href="/join/interview/result" prefetch={false} className={s.primaryLink}>
-          [ 已提交？查看我的成绩与通知 ]
+          已提交？查看我的成绩与通知 ›
         </Link>
       </header>
       <ol className={s.steps} aria-label="笔试流程">
@@ -47,13 +47,13 @@ export function InterviewPageShell({
       </ol>
       <InterviewForm />
       <footer className={s.footer}>
-        <Link href="/#join">[ 返回加入 SNN ]</Link>
+        <Link href="/#join">返回加入 SNN</Link>
         {allowed ? (
           <Link href="/join/interview/review" prefetch={false}>
-            [ 招新负责人阅卷 ]
+            招新负责人阅卷
           </Link>
         ) : (
-          isCloudflareAuth && <a href="/_staff/interview/login">[ 仅招新负责人：登录阅卷 ]</a>
+          isCloudflareAuth && <a href="/_staff/interview/login">招新负责人登录阅卷</a>
         )}
       </footer>
     </main>
@@ -84,22 +84,22 @@ export function ReviewPageShell({
   return (
     <main className={s.page}>
       <header className={s.intro}>
-        <p className={s.eyebrow}>SNN / REVIEW DESK</p>
+        <p className={s.eyebrow}>招新阅卷</p>
         <div className={s.titleRow}>
           <h1>入社笔试阅卷</h1>
           <Link className={s.count} href="/join/interview">
-            [ 返回笔试 ]
+            返回笔试
           </Link>
         </div>
         <p className={s.lead}>查看提交人数、打开完整答卷、逐题评分并保存评语。</p>
       </header>
       {userDisplayName === null ? (
         <section className={s.accessGate}>
-          <p className={s.eyebrow}>AUTHORIZED ACCESS</p>
+          <p className={s.eyebrow}>权限验证</p>
           <h2>登录后验证阅卷权限</h2>
           <p>仅已授权的招新负责人可以查看考生信息、完整答卷和评分记录。</p>
           <a className={s.primaryLink} href={signInPath} target="_top">
-            {isCloudflareAuth ? "[ 使用负责人邮箱登录 ]" : "[ 使用 ChatGPT 登录 ]"}
+            {isCloudflareAuth ? "使用负责人邮箱登录" : "使用 ChatGPT 登录"}
           </a>
         </section>
       ) : !allowed ? (
@@ -107,7 +107,7 @@ export function ReviewPageShell({
           <h2>当前账号没有阅卷权限</h2>
           <p>请使用网站负责人已授权的账号登录。</p>
           <a className={s.primaryLink} href={signOutPath} target="_top">
-            [ 退出当前账号 ]
+            退出当前账号
           </a>
         </section>
       ) : (
@@ -115,7 +115,7 @@ export function ReviewPageShell({
           <div className={s.accountBar}>
             <span>授权阅卷人 · {userDisplayName}</span>
             <a href={signOutPath} target="_top">
-              [ 退出账号 ]
+              退出账号
             </a>
           </div>
           <ReviewDashboard signInPath={signInPath} />

@@ -344,3 +344,40 @@ test("word saves twice consecutively in the same workspace and alternates edits 
   assert.equal((await env.word.inspect({ workspaceId: env.workspace.id, fileId: env.upload.fileId })).version, w3.newVersion);
   assert.equal((await spreadsheets.inspect({ workspaceId: env.workspace.id, fileId: xlsxUpload.fileId, sheet: "Sheet1" })).version, x3.newVersion);
 });
+
+test("word patch succeeds past 10 MiB total workspace bytes under 500 MiB quota and surfaces quota exhaustion distinctly", async (t) => {
+  const { FILE_LIMITS } = await import("../src/agent/documents/file-limits.mjs");
+  const root = await mkdtemp(join(tmpdir(), "snn-word-quota-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manager = new WorkspaceManager();
+  const workspace = await manager.register(root, { id: "snn-workspace-word-quota" });
+  const files = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: FILE_LIMITS.uploadMaxBytes,
+    maxTotalBytes: FILE_LIMITS.workspaceQuotaBytes,
+  });
+  const word = new WordprocessingService({ fileIngestionService: files });
+
+  const elevenMiB = Buffer.alloc(11 * 1024 * 1024, 65);
+  await files.ingest({ workspaceId: workspace.id, originalName: "big-attachment.bin", contentType: "application/octet-stream", body: (async function* () { yield elevenMiB; })() });
+
+  const docxBytes = buildTestDocx(docxDocumentXml([{ text: "需要润色的原始文本" }]));
+  const doc = await files.ingest({ workspaceId: workspace.id, originalName: "paper.docx", contentType: DOCX_TYPE, body: (async function* () { yield docxBytes; })() });
+  const before = await word.inspect({ workspaceId: workspace.id, fileId: doc.fileId });
+  const patched = await word.replaceText({ workspaceId: workspace.id, fileId: doc.fileId, expectedVersion: before.version, find: "原始文本", replace: "更新后的文本" });
+  assert.equal(patched.modified, true);
+
+  const tightFiles = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: FILE_LIMITS.uploadMaxBytes,
+    maxTotalBytes: elevenMiB.length + docxBytes.length,
+  });
+  const tightWord = new WordprocessingService({ fileIngestionService: tightFiles });
+  const beforeTight = await tightWord.inspect({ workspaceId: workspace.id, fileId: doc.fileId });
+  await assert.rejects(
+    () => tightWord.replaceText({ workspaceId: workspace.id, fileId: doc.fileId, expectedVersion: beforeTight.version, find: "更新后的文本", replace: "更长的新内容".repeat(200) }),
+    (error) => error.code === "AGENT_WORKSPACE_QUOTA_EXCEEDED",
+  );
+  const unchanged = await tightWord.inspect({ workspaceId: workspace.id, fileId: doc.fileId });
+  assert.equal(unchanged.version, beforeTight.version);
+});

@@ -1,7 +1,8 @@
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { DocumentExtractionService, listWorkspaceFiles } from "./documents/document-extraction-service.mjs";
-import { clampDocumentLimits, DEFAULT_DOCUMENT_LIMITS } from "./documents/limits.mjs";
+import { clampDocumentLimits } from "./documents/limits.mjs";
+import { FILE_LIMITS } from "./documents/file-limits.mjs";
 import { SpreadsheetService } from "./spreadsheets/spreadsheet-service.mjs";
 import { WordprocessingService } from "./wordprocessing/wordprocessing-service.mjs";
 import { FileIngestionService, WorkspaceFileOpener, WorkspaceManager } from "./workspace.mjs";
@@ -21,7 +22,15 @@ function textOutput(_args, value) {
 }
 
 function prefixedCode(error, prefix, fallback) {
-  return new Error(typeof error?.code === "string" && error.code.startsWith(prefix) ? error.code : fallback);
+  const code = error?.code;
+  if (typeof code === "string") {
+    if (code.startsWith(prefix)) return new Error(code);
+    if (code === "AGENT_WORKSPACE_QUOTA_EXCEEDED" || code === "AGENT_FILE_TOO_LARGE" || code === "AGENT_FILE_BUSY") {
+      return new Error(code);
+    }
+    if (code === "AGENT_FILE_STALE") return new Error(`${prefix}STALE_VERSION`);
+  }
+  return new Error(fallback);
 }
 
 /** Registers all bounded SNN workspace, document, spreadsheet, Word, fetch, and lab tools in one Cordis plugin. */
@@ -33,9 +42,13 @@ export function apply(ctx, config = {}) {
   const workspacePromise = manager.register(root);
   const workspaceId = async () => (await workspacePromise).id;
 
-  const documents = new DocumentExtractionService({ workspaceRoot: root, limits: clampDocumentLimits(config.documentLimits) });
+  const documentLimits = clampDocumentLimits(config.documentLimits);
+  const maxTotalBytes = Number.isSafeInteger(config.maxTotalBytes) && config.maxTotalBytes > 0
+    ? config.maxTotalBytes
+    : FILE_LIMITS.workspaceQuotaBytes;
+  const documents = new DocumentExtractionService({ workspaceRoot: root, limits: documentLimits });
   const opener = new WorkspaceFileOpener({ root, documents });
-  const files = new FileIngestionService({ workspaceManager: manager, maxUploadBytes: DEFAULT_DOCUMENT_LIMITS.maxDocumentBytes });
+  const files = new FileIngestionService({ workspaceManager: manager, maxUploadBytes: documentLimits.maxDocumentBytes, maxTotalBytes });
   const spreadsheets = new SpreadsheetService({ fileIngestionService: files });
   const word = new WordprocessingService({ fileIngestionService: files });
 

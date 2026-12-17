@@ -529,3 +529,149 @@ test("gateway forwards allowlisted Agent routes with ownership cookies, restrict
   );
   assert.equal(limited.status, 429);
 });
+
+test("gateway enforces body read timeout on status, non-streaming chat, and agent JSON responses", async () => {
+  const stalledBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"partial":'));
+    },
+  });
+  let statusSignal;
+  const statusRes = await handleRequest(
+    new Request("https://gateway.example.com/api/ai/status"),
+    environment({ AI_ORIGIN_CONNECT_TIMEOUT_MS: "30", AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS: "60" }),
+    {
+      fetchImpl: async (_url, init) => {
+        statusSignal = init.signal;
+        return new Response(stalledBody.tee()[0], { status: 200, headers: { "content-type": "application/json" } });
+      },
+      logger: logger(),
+    },
+  );
+  assert.equal(statusRes.status, 200);
+  assert.deepEqual(await statusRes.json(), { online: false, model: null, status: "offline" });
+  assert.equal(statusSignal.aborted, true);
+
+  let chatSignal;
+  const chatRes = await handleRequest(
+    chatRequest({ messages: [{ role: "user", content: "测试正文超时" }] }),
+    environment({ AI_ORIGIN_CONNECT_TIMEOUT_MS: "30", AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS: "60" }),
+    {
+      fetchImpl: async (_url, init) => {
+        chatSignal = init.signal;
+        return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"reply":')); } }), { status: 200 });
+      },
+      logger: logger(),
+    },
+  );
+  assert.equal(chatRes.status, 504);
+  assert.equal(chatSignal.aborted, true);
+
+  let agentSignal;
+  const agentRes = await handleRequest(
+    new Request("https://gateway.example.com/api/agent/catalog"),
+    environment({ AI_ORIGIN_CONNECT_TIMEOUT_MS: "30", AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS: "60" }),
+    {
+      fetchImpl: async (_url, init) => {
+        agentSignal = init.signal;
+        return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"presets":')); } }), { status: 200 });
+      },
+      logger: logger(),
+    },
+  );
+  assert.equal(agentRes.status, 504);
+  assert.equal(agentSignal.aborted, true);
+});
+
+test("gateway streams agent downloads chunk-by-chunk without full buffering, forwards headers, propagates cancellation, and enforces idle timeouts", async () => {
+  const origin = "https://www.example.com";
+  const sessionId = "snn-agent-11111111-1111-4111-8111-111111111111";
+  const fileId = "snn-file-11111111-1111-4111-8111-111111111111";
+  const downloadUrl = `https://gateway.example.com/api/agent/sessions/${sessionId}/files/${fileId}`;
+
+  // 1. Client receives chunk 1 immediately BEFORE chunk 2 is released
+  let releaseChunk2;
+  const chunk2Gate = new Promise((resolve) => { releaseChunk2 = resolve; });
+  const streamingResp = await handleRequest(
+    new Request(downloadUrl, { method: "GET", headers: { origin, cookie: "snn_agent_owner=tok123" } }),
+    environment({ AI_ORIGIN_CONNECT_TIMEOUT_MS: "30", AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS: "150" }),
+    {
+      fetchImpl: async () => new Response(
+        new ReadableStream({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode("CHUNK_ONE:"));
+            await chunk2Gate;
+            controller.enqueue(new TextEncoder().encode("CHUNK_TWO"));
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-disposition": 'attachment; filename="streamed.bin"',
+            "content-length": "20",
+          },
+        },
+      ),
+      logger: logger(),
+    },
+  );
+  assert.equal(streamingResp.status, 200);
+  assert.equal(streamingResp.headers.get("content-disposition"), 'attachment; filename="streamed.bin"');
+  assert.equal(streamingResp.headers.get("cache-control"), "no-store");
+  const reader = streamingResp.body.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  assert.equal(new TextDecoder().decode(first.value), "CHUNK_ONE:");
+  releaseChunk2();
+  const second = await reader.read();
+  assert.equal(new TextDecoder().decode(second.value), "CHUNK_TWO");
+  assert.equal((await reader.read()).done, true);
+
+  // 2. Client cancellation aborts upstream download cleanly
+  let cancelOriginSignal;
+  let cancelUpstreamCalled = false;
+  const abortController = new AbortController();
+  const cancelledResp = await handleRequest(
+    new Request(downloadUrl, { method: "GET", headers: { origin }, signal: abortController.signal }),
+    environment({ AI_ORIGIN_CONNECT_TIMEOUT_MS: "30", AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS: "500" }),
+    {
+      fetchImpl: async (_url, init) => {
+        cancelOriginSignal = init.signal;
+        return new Response(new ReadableStream({
+          start(c) { c.enqueue(new TextEncoder().encode("PARTIAL")); },
+          cancel() { cancelUpstreamCalled = true; },
+        }), { status: 200 });
+      },
+      logger: logger(),
+    },
+  );
+  const cancelReader = cancelledResp.body.getReader();
+  await cancelReader.read();
+  abortController.abort();
+  await cancelReader.cancel();
+  assert.equal(cancelOriginSignal.aborted, true);
+  assert.equal(cancelUpstreamCalled, true);
+
+  // 3. Stalled chunk 2 triggers idle timeout and aborts upstream
+  let stalledOriginSignal;
+  const stalledResp = await handleRequest(
+    new Request(downloadUrl, { method: "GET", headers: { origin } }),
+    environment({ AI_ORIGIN_CONNECT_TIMEOUT_MS: "30", AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS: "35" }),
+    {
+      fetchImpl: async (_url, init) => {
+        stalledOriginSignal = init.signal;
+        return new Response(new ReadableStream({
+          start(c) { c.enqueue(new TextEncoder().encode("HEAD")); },
+        }), { status: 200 });
+      },
+      logger: logger(),
+    },
+  );
+  const stalledReader = stalledResp.body.getReader();
+  const head = await stalledReader.read();
+  assert.equal(new TextDecoder().decode(head.value), "HEAD");
+  await assert.rejects(() => stalledReader.read());
+  assert.equal(stalledOriginSignal.aborted, true);
+});

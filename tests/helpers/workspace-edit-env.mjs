@@ -24,6 +24,7 @@ import {
 import { BUILT_IN_TOOL_METADATA, createDefaultCapabilityResolver } from "../../ai-node/src/agent/tools.mjs";
 import { createAiNodeServer } from "../../ai-node/src/server.mjs";
 import { FileIngestionService, WorkspaceManager } from "../../ai-node/src/agent/workspace.mjs";
+import { FILE_LIMITS } from "../../ai-node/src/agent/documents/file-limits.mjs";
 import { ChunkedUploadService } from "../../ai-node/src/agent/workspace/chunked-upload-service.mjs";
 import { createPublicAgentBff, PublicAgentOwnershipStore } from "../../ai-node/src/agent/bff.mjs";
 
@@ -198,7 +199,7 @@ async function createFrontendProxy(getBffBaseUrl) {
   return { url: `http://127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, async close() { try { await new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }); } finally { await worker.close(); } } };
 }
 
-export async function bootWorkspaceEditEnv(label, { fetchAllowPrivateNetworks = false } = {}) {
+export async function bootWorkspaceEditEnv(label, { fetchAllowPrivateNetworks = false, workspaceQuotaBytes = FILE_LIMITS.workspaceQuotaBytes } = {}) {
   if (!hasRealRuntime()) throw new Error("requires sibling DSH built SDK and jsonrpc fixture");
   const workspaceBase = await mkdtemp(path.join(tmpdir(), "snn-5b7-wsbase-"));
   const ownershipRoot = await mkdtemp(path.join(tmpdir(), "snn-5b7-own-"));
@@ -232,13 +233,14 @@ export async function bootWorkspaceEditEnv(label, { fetchAllowPrivateNetworks = 
   const defaultWs = await workspaceManager.register(defaultWsRoot, { id: "snn-workspace-default" });
   const metadataStore = new SessionMetadataStore(metadataRoot);
   const ownershipStore = new PublicAgentOwnershipStore(ownershipRoot);
-  const ingestion = new FileIngestionService({ workspaceManager, maxUploadBytes: 52_428_800, maxTotalBytes: 524_288_000 });
+  const ingestion = new FileIngestionService({ workspaceManager, maxUploadBytes: FILE_LIMITS.uploadMaxBytes, maxTotalBytes: workspaceQuotaBytes });
   const attachmentResolver = new AttachmentContextResolver({ fileInventory: ingestion });
 
   const runtimeConfig = {
     sdkPath, toolHostPath, runtimeExecutable: process.execPath, runtimeArguments: [runnerPath], cordisConfig: cordis,
     runtimeCwd: defaultWsRoot, provider: "deepseek-official", model: "snn-blackbox-model", requestTimeoutMs: 120_000, shutdownTimeoutMs: 10_000,
     fetchAllowPrivateNetworks,
+    workspaceQuotaBytes,
     environment: { PATH: process.env.PATH, DEEPSEEK_API_KEY: "test-key", DEEPSEEK_BASE_URL: upstream.url, DSH_SESSION_ROOT: persistence, DSH_CWD: defaultWsRoot, DSH_HOME: path.join(defaultWsRoot, ".home"), DSH_AGENTS_HOME: path.join(defaultWsRoot, ".agents") },
   };
   const createManagerForWs = (ws) => new AgentRuntimeManager({ createRuntime: () => createConfiguredAgentRuntime({ ...runtimeConfig, runtimeCwd: ws.root, environment: { ...runtimeConfig.environment, DSH_CWD: ws.root, DSH_HOME: path.join(ws.root, ".home"), DSH_AGENTS_HOME: path.join(ws.root, ".agents") } }) });

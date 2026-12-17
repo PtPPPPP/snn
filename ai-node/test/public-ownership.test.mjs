@@ -122,3 +122,65 @@ test("cookie utilities generate and parse with expected flags", () => {
   assert.equal(map.get("a"), "1");
   assert.equal(map.get("c"), "hello");
 });
+
+test("sweepExpired preserves active sessions on transient read errors and corrupt records and recovers after unlock", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "snn-ownership-transient-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const sBusy = "snn-agent-bbbb0000-0000-4000-8000-000000000001";
+  const sCorrupt = "snn-agent-bbbb0000-0000-4000-8000-000000000002";
+  const sExpired = "snn-agent-bbbb0000-0000-4000-8000-000000000003";
+  let locked = false;
+  const { readFile: fsReadFile } = await import("node:fs/promises");
+
+  const issuesSeen = [];
+  const store = new PublicAgentOwnershipStore(root, {
+    io: {
+      readFile: async (path, encoding) => {
+        if (locked && String(path).endsWith(`${sBusy}.json`)) {
+          throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" });
+        }
+        return fsReadFile(path, encoding);
+      },
+    },
+    onDiagnostic: (issue) => issuesSeen.push(issue),
+  });
+
+  const tokenBusy = generateOwnerToken();
+  const tokenExp = generateOwnerToken();
+  await store.create(sBusy, hashOwnerToken(tokenBusy));
+  await store.create(sCorrupt, hashOwnerToken(generateOwnerToken()));
+  await store.create(sExpired, hashOwnerToken(tokenExp));
+
+  // Make sCorrupt unreadable JSON and sExpired genuinely expired beyond 24h TTL
+  await writeFile(join(root, `${sCorrupt}.json`), "{corrupted-json");
+  const ttlMs = 24 * 60 * 60 * 1000;
+  const oldIso = new Date(Date.now() - ttlMs - 60_000).toISOString();
+  const recExp = await store.get(sExpired);
+  await writeFile(join(root, `${sExpired}.json`), JSON.stringify({ ...recExp, lastAccessAt: oldIso }));
+
+  // 1. Trigger sweep while sBusy temporarily returns EBUSY
+  locked = true;
+  const expiredFirst = await store.sweepExpired(Date.now(), ttlMs);
+  assert.deepEqual(expiredFirst, [sExpired]);
+  assert.equal(expiredFirst.includes(sBusy), false, "transient EBUSY must not trigger expiry");
+  assert.equal(expiredFirst.includes(sCorrupt), false, "corrupt JSON must not be deleted silently");
+
+  // Diagnostics recorded for both without deleting files on disk
+  const issues = store.listIssues();
+  assert.equal(issues.find((i) => i.sessionId === sBusy)?.kind, "transient_read_error");
+  assert.equal(issues.find((i) => i.sessionId === sBusy)?.code, "EBUSY");
+  assert.equal(issues.find((i) => i.sessionId === sCorrupt)?.kind, "corrupt_record");
+  assert.ok(issuesSeen.length >= 2);
+  await assert.doesNotReject(() => fsReadFile(join(root, `${sBusy}.json`), "utf8"));
+  await assert.doesNotReject(() => fsReadFile(join(root, `${sCorrupt}.json`), "utf8"));
+  // Corrupt record still fails closed on verify
+  await assert.rejects(() => store.verify(sCorrupt, tokenBusy), (e) => e.code === "AGENT_SESSION_NOT_FOUND");
+
+  // 2. Unlock sBusy and verify a reloaded store + subsequent sweep recover it cleanly
+  locked = false;
+  const expiredSecond = await store.sweepExpired(Date.now(), ttlMs);
+  assert.equal(expiredSecond.includes(sBusy), false);
+  await store.verify(sBusy, tokenBusy);
+  assert.equal(store.listIssues().some((i) => i.sessionId === sBusy), false);
+});

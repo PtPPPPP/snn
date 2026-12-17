@@ -1,6 +1,6 @@
 "use client";
 import {useState} from 'react';
-import {projects, activities} from '../../_sections/data';
+import {activities} from '../../_sections/data';
 import IntentLink from '../../_sections/IntentLink';
 import NetworkGlyphs from './preview-network';
 import type {CourseModel, Point} from '../../../lib/learning/geometry-course';
@@ -44,16 +44,12 @@ function Home() {
       <div className={s.sectionHeading}><span>ABOUT / SNN</span><h2 id="about-title">一起做点有意思的事</h2><p>我们一起听分享、学工具、组队做项目，把课堂之外的想法变成真正能运行的作品。</p></div>
       <div className={s.activities}><article><span>INPUT</span><h3>欢迎新同学</h3><p>不要求一开始就很厉害，从一个小任务和一次分享开始。</p></article><article><span>PROCESS</span><h3>一起做项目</h3><p>围绕真实问题组队，在动手和协作中学习。</p></article><article><span>OUTPUT</span><h3>把过程留下</h3><p>记录文档、Demo 和复盘，让每次尝试成为下一次的起点。</p></article></div>
     </section>
-    <section className={s.section} id="projects" aria-labelledby="preview-projects-title">
-      <div className={s.sectionHeading}><span>02 / PROJECTS</span><h2 id="preview-projects-title">我们的共创项目</h2><p>从软件到物理系统，把想法做成可以继续改进的作品。</p></div>
-      <div className={s.rows}>{projects.map(project => <a href={project.href} key={project.index} target="_blank" rel="noreferrer"><span>{project.index}</span><strong>{project.title}</strong><div className={s.projectBody}><p>{project.summary}</p><div className={s.projectTags}>{project.tags.map(tag => <small key={tag}>{tag}</small>)}</div></div><b>GitHub ↗</b></a>)}</div>
-    </section>
     <section className={s.section} id="activities" aria-labelledby="preview-activities-title">
-      <div className={s.sectionHeading}><span>03 / COMMUNITY</span><h2 id="preview-activities-title">一起学，一起做，一起分享</h2><p>把经验分享给下一位同学。</p></div>
+      <div className={s.sectionHeading}><span>02 / COMMUNITY</span><h2 id="preview-activities-title">一起学，一起做，一起分享</h2><p>把经验分享给下一位同学。</p></div>
       <div className={s.activities}>{activities.map(activity => <article key={activity.code}><span>{activity.code}</span><h3>{activity.title}</h3><p>{activity.detail}</p></article>)}</div>
     </section>
     <section className={`${s.section} ${s.join}`} id="join" aria-labelledby="preview-join-title">
-      <div><p className={s.kicker}>04 / JOIN</p><h2 id="preview-join-title">想学点东西？<br />来和我们一起做。</h2><p>只要愿意学习、交流和动手，SNN 都欢迎你。</p><a className={s.primaryAction} href="/join/interview">参加入社笔试 <span>↗</span></a></div>
+      <div><p className={s.kicker}>03 / JOIN</p><h2 id="preview-join-title">想学点东西？<br />来和我们一起做。</h2><p>只要愿意学习、交流和动手，SNN 都欢迎你。</p><a className={s.primaryAction} href="/join/interview">参加入社笔试 <span>↗</span></a></div>
       <div className={s.qr}><img src="/assets/snn-wechat.jpg" width="128" height="128" loading="lazy" decoding="async" alt="SNN 社团公众号二维码" /><span>关注 SNN 社团公众号<br />了解活动、项目和招新</span></div>
     </section>
     <footer className={s.footer}><strong>SNN</strong><span>SMART NEURAL NETWORK / 学生共建</span><a href="mailto:1074897559@qq.com">联系邮箱</a><a href="https://github.com/PtPPPPP" target="_blank" rel="noreferrer">GitHub ↗</a><a href="#top">回到顶部 ↑</a></footer>

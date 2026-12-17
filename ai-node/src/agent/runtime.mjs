@@ -919,6 +919,9 @@ async function createWorkspaceBridgeConfig(agentConfig) {
   const configPath = join(directory, "cordis.yml");
   const quoted = (value) => JSON.stringify(value);
   const documentLimits = JSON.stringify(agentConfig.documentLimits ?? DEFAULT_DOCUMENT_LIMITS);
+  const workspaceQuotaBytes = Number.isSafeInteger(agentConfig.workspaceQuotaBytes) && agentConfig.workspaceQuotaBytes > 0
+    ? agentConfig.workspaceQuotaBytes
+    : FILE_LIMITS.workspaceQuotaBytes;
   await writeFile(configPath, [
     "- id: base",
     "  name: cordis:include",
@@ -942,10 +945,12 @@ async function createWorkspaceBridgeConfig(agentConfig) {
     "            config:",
     `              workspaceRoot: ${quoted(agentConfig.runtimeCwd)}`,
     `              maxEditableBytes: ${FILE_LIMITS.agentTextEditableBytes}`,
+    `              maxTotalBytes: ${workspaceQuotaBytes}`,
     "          - id: snn-workspace-tools",
     `            name: ${quoted(pathToFileURL(toolsPluginPath).href)}`,
     "            config:",
     `              workspaceRoot: ${quoted(agentConfig.runtimeCwd)}`,
+    `              maxTotalBytes: ${workspaceQuotaBytes}`,
     `              documentLimits: ${documentLimits}`,
     `              fetchAllowPrivate: ${agentConfig.fetchAllowPrivateNetworks === true}`,
     "",

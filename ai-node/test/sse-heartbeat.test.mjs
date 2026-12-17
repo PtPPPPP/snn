@@ -30,31 +30,34 @@ async function waitFor(predicate, label, timeoutMs = 3_000) {
   }
 }
 
-test("heartbeat writes only comment frames until it is stopped", async () => {
+test("heartbeat writes only comment frames until it is stopped", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const response = fakeResponse();
   const heartbeat = startSseHeartbeat(response, { intervalMs: 5 });
   assert.equal(heartbeat.isRunning(), true);
 
-  await sleep(28);
+  t.mock.timers.tick(15);
   heartbeat.stop();
   const beats = response.writes.length;
-  assert.ok(beats >= 2, `expected at least two beats, got ${beats}`);
+  assert.equal(beats, 3);
   assert.equal(response.writes.every((frame) => frame === ": ping\n\n"), true);
   assert.equal(heartbeat.isRunning(), false);
 
   // Stopping must be durable: no further beat may appear and no listener may
   // stay registered on the response.
-  await sleep(25);
+  t.mock.timers.tick(25);
   assert.equal(response.writes.length, beats);
   assert.equal(response.listenerCount("close"), 0);
 });
 
-test("a beat is discarded by the SNN SSE parser and never reaches a consumer", async () => {
+test("a beat is discarded by the SNN SSE parser and never reaches a consumer", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const response = fakeResponse();
   const heartbeat = startSseHeartbeat(response, { intervalMs: 5 });
-  await sleep(15);
+  t.mock.timers.tick(10);
   heartbeat.stop();
   const frame = response.writes[0];
+  assert.equal(frame, ": ping\n\n");
 
   // Interleave beats with one real business event and run the exact parser the
   // AI Node upstream proxy uses. Only the business event may survive.
@@ -65,27 +68,29 @@ test("a beat is discarded by the SNN SSE parser and never reaches a consumer", a
   assert.equal(parsed[0].payload.type, "message.delta");
 });
 
-test("heartbeat stops when the response closes", async () => {
+test("heartbeat stops when the response closes", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const response = fakeResponse();
   const heartbeat = startSseHeartbeat(response, { intervalMs: 5 });
-  await sleep(18);
+  t.mock.timers.tick(10);
   const beats = response.writes.length;
-  assert.ok(beats >= 1);
+  assert.equal(beats, 2);
 
   response.emit("close");
   assert.equal(heartbeat.isRunning(), false);
   assert.equal(response.listenerCount("close"), 0);
-  await sleep(25);
+  t.mock.timers.tick(25);
   assert.equal(response.writes.length, beats);
 });
 
-test("heartbeat stops rather than writing to a response that already ended", async () => {
+test("heartbeat stops rather than writing to a response that already ended", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const response = fakeResponse();
   const heartbeat = startSseHeartbeat(response, { intervalMs: 5 });
   // Assigned synchronously, so the first tick cannot have fired yet.
   response.writableEnded = true;
 
-  await sleep(25);
+  t.mock.timers.tick(25);
   assert.equal(response.writes.length, 0);
   assert.equal(heartbeat.isRunning(), false);
 });

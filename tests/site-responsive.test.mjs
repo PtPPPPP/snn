@@ -19,7 +19,8 @@ test('all public pages remain usable across phone tablet desktop', async () => {
             const menu = p.locator('header[data-site-shell] details summary');
             if (await menu.isVisible()) {
               await menu.click();
-              await p.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '项目', exact: true }).click();
+              await p.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '工作台', exact: true }).waitFor();
+              await p.keyboard.press('Escape');
               assert.equal(await p.locator('header[data-site-shell] details').evaluate((el) => el.open), false);
             }
           }

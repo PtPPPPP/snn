@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import IntentLink from '../../_sections/IntentLink';
-import { projects } from '../../_sections/data';
 import { readVisitedLabs } from '../../../lib/ai-handoff';
 import { BRAND_LOGO } from '../../../lib/site';
 import p from './prototype-only.module.css';
@@ -27,13 +26,6 @@ const QUICK_JUMP_ITEMS = [
   { group: '工作台与资讯', title: 'SNN AI · 对话与代码工作台', href: '/ai', meta: '/ai' },
   { group: '工作台与资讯', title: '科技资讯 · AI / 机器人 / 芯片速览', href: '/news', meta: '/news' },
   { group: '社团与招新', title: '参加 SNN 入社笔试', href: '/join/interview', meta: '/join/interview' },
-  ...projects.map((p) => ({
-    group: '学生共创仓库',
-    title: `${p.index} · ${p.title}`,
-    href: p.href,
-    meta: 'GitHub ↗',
-    external: true,
-  })),
 ];
 
 function subscribeTheme(onStoreChange: () => void) {
@@ -159,10 +151,6 @@ export default function CalibratedNav({
       onViewChange('inner');
       return;
     }
-    if ('external' in item && item.external) {
-      window.open(item.href, '_blank', 'noopener,noreferrer');
-      return;
-    }
     if (item.href) {
       window.location.assign(item.href);
     }
@@ -198,13 +186,13 @@ export default function CalibratedNav({
           <IntentLink href="/play/rocket">实验</IntentLink>
           <IntentLink href="/ai">工作台</IntentLink>
           <a
-            href="#projects"
+            href="#activities"
             onClick={(event) => {
               if (view !== 'home') {
                 event.preventDefault();
                 onViewChange('home');
                 requestAnimationFrame(() => {
-                  document.getElementById('projects')?.scrollIntoView({ behavior: 'smooth' });
+                  document.getElementById('activities')?.scrollIntoView({ behavior: 'smooth' });
                 });
               }
             }}
@@ -218,7 +206,7 @@ export default function CalibratedNav({
             type="button"
             className={p.quickBtn}
             onClick={openQuickJump}
-            aria-label="快速跳转到实验、课程或仓库"
+            aria-label="快速跳转到实验、课程或工作台"
           >
             <span>跳转</span>
             <span className={p.quickKbd}>/ · ⌘K</span>
@@ -371,7 +359,7 @@ export default function CalibratedNav({
                     runItem(filteredItems[activeIdx]);
                   }
                 }}
-                placeholder="输入实验、课程章节、AI 或项目名..."
+                placeholder="输入实验、课程章节或 AI..."
               />
               <button
                 type="button"

@@ -176,6 +176,173 @@ async function fetchOrigin(fetchImpl, environment, path, init, externalSignal, {
   }
 }
 
+function bodyReadTimeoutMs(environment) {
+  return parsePositiveInteger(
+    environment.AI_ORIGIN_BODY_TIMEOUT_MS,
+    parsePositiveInteger(environment.AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS, 60_000),
+  );
+}
+
+async function readOriginBytes(origin, timeoutMs) {
+  if (!origin.response.body) {
+    origin.cleanup();
+    return new Uint8Array(0);
+  }
+
+  const reader = origin.response.body.getReader();
+  const chunks = [];
+  let totalLength = 0;
+  let timedOut = false;
+  let abortedExternally = false;
+  let timeoutId;
+  let onExternalAbort;
+
+  const timeoutPromise = new Promise((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      origin.controller.abort();
+      void reader.cancel().catch(() => {});
+      reject(new OriginError("timeout"));
+    }, timeoutMs);
+  });
+
+  const externalPromise = origin.externalSignal
+    ? new Promise((_resolve, reject) => {
+        if (origin.externalSignal.aborted) {
+          abortedExternally = true;
+          reject(new OriginError("aborted"));
+          return;
+        }
+        onExternalAbort = () => {
+          abortedExternally = true;
+          origin.controller.abort();
+          void reader.cancel().catch(() => {});
+          reject(new OriginError("aborted"));
+        };
+        origin.externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      })
+    : null;
+
+  const readAll = (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          totalLength += value.byteLength;
+        }
+      }
+      const out = new Uint8Array(totalLength);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return out;
+    } catch (error) {
+      if (abortedExternally || origin.externalSignal?.aborted) throw new OriginError("aborted");
+      if (timedOut || error?.name === "AbortError") throw new OriginError("timeout");
+      throw new OriginError("network");
+    }
+  })();
+
+  try {
+    return await Promise.race(externalPromise ? [readAll, timeoutPromise, externalPromise] : [readAll, timeoutPromise]);
+  } finally {
+    clearTimeout(timeoutId);
+    if (origin.externalSignal && onExternalAbort) {
+      origin.externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+    try { reader.releaseLock(); } catch {}
+    origin.cleanup();
+  }
+}
+
+async function readOriginJson(origin, timeoutMs) {
+  const bytes = await readOriginBytes(origin, timeoutMs);
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new OriginError("response");
+  }
+}
+
+function streamBinaryWithIdleTimeout(origin, timeoutMs) {
+  if (!origin.response.body) {
+    origin.cleanup();
+    throw new OriginError("response");
+  }
+
+  const reader = origin.response.body.getReader();
+  let settled = false;
+  let idleTimeoutId;
+  let resetIdleTimeout;
+
+  function cleanup() {
+    clearTimeout(idleTimeoutId);
+    origin.cleanup();
+    try { reader.releaseLock(); } catch {}
+  }
+
+  return new ReadableStream({
+    start(controller) {
+      const failIdle = () => {
+        if (settled) return;
+        settled = true;
+        origin.controller.abort();
+        void reader.cancel().catch(() => {});
+        cleanup();
+        controller.error(new OriginError("timeout"));
+      };
+      resetIdleTimeout = () => {
+        clearTimeout(idleTimeoutId);
+        idleTimeoutId = setTimeout(failIdle, timeoutMs);
+      };
+      resetIdleTimeout();
+    },
+    async pull(controller) {
+      if (settled) return;
+      try {
+        const { done, value } = await reader.read();
+        if (settled) return;
+        if (done) {
+          settled = true;
+          controller.close();
+          cleanup();
+          return;
+        }
+        resetIdleTimeout();
+        if (value && value.byteLength > 0) {
+          controller.enqueue(value);
+        }
+      } catch (error) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          if (origin.externalSignal?.aborted) {
+            controller.error(new OriginError("aborted"));
+          } else if (error?.name === "AbortError") {
+            controller.error(new OriginError("timeout"));
+          } else {
+            controller.error(new OriginError("network"));
+          }
+        }
+      }
+    },
+    async cancel() {
+      if (settled) return;
+      settled = true;
+      origin.controller.abort();
+      try {
+        await reader.cancel();
+      } finally {
+        cleanup();
+      }
+    },
+  });
+}
+
 function streamWithIdleTimeout(origin, timeoutMs, requestId) {
   if (!origin.response.body) {
     origin.cleanup();
@@ -431,13 +598,22 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
         }
 
         const headers = collectAgentResponseHeaders(originRequest.response, origin, cookies);
+        if (agentRoute.kind === "download" && originRequest.response.ok) {
+          responseStatus = originStatus;
+          return new Response(
+            streamBinaryWithIdleTimeout(
+              originRequest,
+              parsePositiveInteger(environment.AI_ORIGIN_STREAM_IDLE_TIMEOUT_MS, 60_000),
+            ),
+            { status: originStatus, headers },
+          );
+        }
+
         let responseBody = null;
-        try {
-          if (originStatus !== 204) {
-            responseBody = await originRequest.response.arrayBuffer();
-          }
-        } finally {
+        if (originStatus === 204) {
           originRequest.cleanup();
+        } else {
+          responseBody = await readOriginBytes(originRequest, bodyReadTimeoutMs(environment));
         }
         responseStatus = originStatus;
         return new Response(responseBody, { status: originStatus, headers });
@@ -474,12 +650,7 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
           method: "GET",
         }, request.signal);
         originStatus = originRequest.response.status;
-        let body;
-        try {
-          body = await originRequest.response.json();
-        } finally {
-          originRequest.cleanup();
-        }
+        const body = await readOriginJson(originRequest, bodyReadTimeoutMs(environment));
         const validStatus =
           typeof body?.online === "boolean" && typeof body?.status === "string";
         responseStatus = 200;
@@ -581,12 +752,7 @@ export async function handleRequest(request, environment, { fetchImpl = fetch, l
           body: JSON.stringify({ messages, thinking, webSearch }),
         }, request.signal);
         originStatus = originRequest.response.status;
-        let responseBody;
-        try {
-          responseBody = await originRequest.response.json();
-        } finally {
-          originRequest.cleanup();
-        }
+        const responseBody = await readOriginJson(originRequest, bodyReadTimeoutMs(environment));
         if (typeof responseBody?.reply !== "string" || !responseBody.reply.trim()) {
           responseStatus = 503;
           return jsonResponse(

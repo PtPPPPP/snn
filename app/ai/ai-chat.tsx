@@ -293,21 +293,36 @@ export default function AiChat() {
     };
   }, []);
 
+  // Auto-follow streaming output in both Chat and Agent modes while respecting
+  // manual scroll-up ("回到底部"). Tracking agent.messages/toolActivity directly
+  // ensures incremental text/reasoning/tool deltas trigger scroll updates.
   useEffect(() => {
     const container = messagesRef.current;
     if (!container) return;
     if (mode === "chat" && messages.length === 0) {
       container.scrollTop = 0;
+      shouldFollowStreamRef.current = true;
       return;
     }
     if (mode === "agent" && agent.messages.length === 0 && agent.runState === "idle") {
       container.scrollTop = 0;
+      shouldFollowStreamRef.current = true;
       return;
     }
     if (shouldFollowStreamRef.current) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [messages, isResponding, mode, agent.messages.length, agent.runState]);
+  }, [
+    messages,
+    isResponding,
+    mode,
+    activeId,
+    agent.messages,
+    agent.toolActivity,
+    agent.runState,
+    agent.error,
+    agent.activeSessionId,
+  ]);
 
   useEffect(() => {
     return () => streamControllerRef.current?.abort();
@@ -378,6 +393,8 @@ export default function AiChat() {
       setIsThinkingRequest(false);
       setStreamNotice(null);
       thinkingStartedAtRef.current = null;
+      shouldFollowStreamRef.current = true;
+      setShowScrollToBottom(false);
       setSidebarOpen(false);
     });
   }
@@ -416,16 +433,25 @@ export default function AiChat() {
     const container = messagesRef.current;
     if (!container) return;
     const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+    const hasMessages = mode === "agent" ? agent.messages.length > 0 : messages.length > 0;
     shouldFollowStreamRef.current = isNearBottom;
-    setShowScrollToBottom(!isNearBottom && messages.length > 0);
+    setShowScrollToBottom(!isNearBottom && hasMessages);
   }
 
   function scrollToBottom() {
     const container = messagesRef.current;
     if (container) {
-      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+      const isStreaming =
+        mode === "agent"
+          ? agent.runState === "streaming" || agent.runState === "starting"
+          : isResponding;
       shouldFollowStreamRef.current = true;
       setShowScrollToBottom(false);
+      if (isStreaming) {
+        container.scrollTop = container.scrollHeight;
+      } else {
+        container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+      }
     }
   }
 
@@ -658,8 +684,30 @@ export default function AiChat() {
   }));
   const effectiveConversations = mode === "agent" ? agentConversations : conversations;
   const effectiveActiveId = mode === "agent" ? agent.activeSessionId : activeId;
-  const handleNew = mode === "agent" ? agent.startNewSession : startNewConversation;
-  const handleSelect = mode === "agent" ? agent.selectSession : switchConversation;
+  function handleAgentSend(content: string) {
+    shouldFollowStreamRef.current = true;
+    setShowScrollToBottom(false);
+    void agent.sendMessage(content);
+  }
+  function handleModeChange(nextMode: ChatMode) {
+    shouldFollowStreamRef.current = true;
+    setShowScrollToBottom(false);
+    setMode(nextMode);
+  }
+  const handleNew = mode === "agent"
+    ? () => {
+        shouldFollowStreamRef.current = true;
+        setShowScrollToBottom(false);
+        void agent.startNewSession();
+      }
+    : startNewConversation;
+  const handleSelect = mode === "agent"
+    ? (id: string) => {
+        shouldFollowStreamRef.current = true;
+        setShowScrollToBottom(false);
+        void agent.selectSession(id);
+      }
+    : switchConversation;
   const handleDeleteForMode = handleDelete;
 
   return (
@@ -667,7 +715,7 @@ export default function AiChat() {
       <header className={styles.header}>
         <span className={styles.workspaceTitle}>SNN AI · 工作台</span>
         <div className={styles.headerRight}>
-          <ModeSwitch mode={mode} onChange={setMode} agentAvailable={agent.isAgentAvailable} />
+          <ModeSwitch mode={mode} onChange={handleModeChange} agentAvailable={agent.isAgentAvailable} />
           {mode === "agent" ? (
             <button
               className={styles.workspaceToggle}
@@ -720,8 +768,8 @@ export default function AiChat() {
           </div>
           {mode === "agent" ? (
             <>
-              <div className={styles.harnessToolbar} role="region" aria-label="SNN Harness Preset 与 Skill 选择器">
-                <div className={styles.harnessPresetPills} role="group" aria-label="SNN Agent Presets">
+              <div className={styles.harnessToolbar} role="region" aria-label="SNN AI 助手与技能选择器">
+                <div className={styles.harnessPresetPills} role="group" aria-label="SNN AI 助手预设">
                   {agent.catalog.presets.map((preset) => {
                     const active = preset.id === agent.selectedPresetId;
                     return (
@@ -745,7 +793,7 @@ export default function AiChat() {
                       className={styles.harnessSkillSelect}
                       value={agent.selectedSkillId}
                       onChange={(e) => agent.setSelectedSkillId(e.target.value)}
-                      aria-label="选择 SNN Skill"
+                      aria-label="选择 SNN AI 技能"
                     >
                       {agent.catalog.skills.map((skill) => (
                         <option key={skill.id} value={skill.id}>
@@ -766,7 +814,7 @@ export default function AiChat() {
                   {!agent.loaded ? <div className={styles.loadingState} role="status" aria-label="正在加载工作区"><span /><span /><span /></div> : agent.messages.length === 0 ? (
                     <div className={styles.emptyState} data-testid="agent-empty">
                       <span className={styles.emptyMark}>
-                        AGENT / WORKSPACE · {activeHarnessPreset ? activeHarnessPreset.badge : "HARNESS"}
+                        AGENT / WORKSPACE · {activeHarnessPreset ? activeHarnessPreset.badge : "SNN AI"}
                       </span>
                       <h2>{activeHarnessPreset ? activeHarnessPreset.title : "让文件，成为思考的起点。"}</h2>
                       <p>
@@ -776,13 +824,13 @@ export default function AiChat() {
                       </p>
                       <p>支持工作区文本/Office/PDF 读写、结构化 Diff 对比、火箭回收物理仿真与神经网络实验，所有产出可直接在右侧工作区预览和下载。</p>
                       {activeHarnessPreset && activeHarnessPreset.starterPrompts.length > 0 ? (
-                        <div className={styles.presetGrid} role="group" aria-label="当前 Preset 推荐指令">
+                        <div className={styles.presetGrid} role="group" aria-label="当前助手推荐指令">
                           {activeHarnessPreset.starterPrompts.map((prompt, idx) => (
                             <button
                               key={`${activeHarnessPreset.id}-prompt-${idx}`}
                               type="button"
                               className={styles.presetCard}
-                              onClick={() => void agent.sendMessage(prompt)}
+                              onClick={() => handleAgentSend(prompt)}
                             >
                               <span className={styles.presetCode}>
                                 {activeHarnessPreset.badge} · 0{idx + 1}
@@ -822,13 +870,13 @@ export default function AiChat() {
                   {agent.runState === "incomplete" ? (
                     <p className={styles.streamNotice} role="status">
                       本次输出达到长度上限，任务可能尚未完成。
-                      <button type="button" onClick={() => void agent.sendMessage("请从中断处继续完成上面的任务。")}>继续完成任务</button>
+                      <button type="button" onClick={() => handleAgentSend("请从中断处继续完成上面的任务。")}>继续完成任务</button>
                     </p>
                   ) : null}
                 </div>
               </div>
               <div className={styles.composerDock}>
-                {showScrollToBottom ? (
+                {showScrollToBottom && agent.messages.length > 0 ? (
                   <button className={styles.scrollToBottom} type="button" onClick={scrollToBottom} aria-label="回到底部" title="回到底部">
                     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                       <path d="M12 4v15M6 13l6 6 6-6" />
@@ -843,7 +891,7 @@ export default function AiChat() {
                     pendingAttachments={agent.pendingAttachments}
                     uploadState={agent.uploadState}
                     uploadProgress={agent.uploadProgress}
-                    onSend={(content) => void agent.sendMessage(content)}
+                    onSend={(content) => handleAgentSend(content)}
                     onStop={() => void agent.cancelRun()}
                     onUpload={(file) => agent.uploadFile(file)}
                     onRemovePending={agent.removePending}
@@ -881,7 +929,7 @@ export default function AiChat() {
                         ))}
                       </div>
                       <nav className={styles.emptyLinks} aria-label="探索 SNN">
-                        <Link href="/#projects">探索开源项目 <span aria-hidden="true">↗</span></Link>
+                        <Link href="/learn/neural-networks">神经网络笔记 <span aria-hidden="true">↗</span></Link>
                         <Link href="/play/rocket/explain">理解神经网络 <span aria-hidden="true">↗</span></Link>
                       </nav>
                     </div>
@@ -896,7 +944,7 @@ export default function AiChat() {
                 </div>
               </div>
               <div className={styles.composerDock}>
-                {showScrollToBottom ? (
+                {showScrollToBottom && messages.length > 0 ? (
                   <button className={styles.scrollToBottom} type="button" onClick={scrollToBottom} aria-label="回到底部" title="回到底部">
                     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                       <path d="M12 4v15M6 13l6 6 6-6" />

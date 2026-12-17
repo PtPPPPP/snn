@@ -236,3 +236,58 @@ test("spreadsheet saves twice consecutively in the same workspace without lock d
   assert.equal(after.version, s2.newVersion);
   assert.equal(after.cells.find((c) => c.cell === "B2")?.value, "已核验2");
 });
+
+test("spreadsheet updateCells succeeds past 10 MiB total workspace bytes and rejects genuine quota exhaustion distinctly", async (t) => {
+  const { FILE_LIMITS } = await import("../src/agent/documents/file-limits.mjs");
+  const root = await mkdtemp(join(tmpdir(), "snn-xlsx-quota-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const manager = new WorkspaceManager();
+  const workspace = await manager.register(root, { id: "snn-workspace-xlsx-quota" });
+  const files = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: FILE_LIMITS.uploadMaxBytes,
+    maxTotalBytes: FILE_LIMITS.workspaceQuotaBytes,
+  });
+  const spreadsheets = new SpreadsheetService({ fileIngestionService: files });
+
+  const elevenMiB = Buffer.alloc(11 * 1024 * 1024, 66);
+  await files.ingest({ workspaceId: workspace.id, originalName: "dataset.bin", contentType: "application/octet-stream", body: (async function* () { yield elevenMiB; })() });
+
+  const xlsxBytes = await workbookBytes();
+  const uploaded = await files.ingest({
+    workspaceId: workspace.id,
+    originalName: "budget.xlsx",
+    contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    body: (async function* () { yield xlsxBytes; })(),
+  });
+  const before = await spreadsheets.inspect({ workspaceId: workspace.id, fileId: uploaded.fileId, sheet: "人员信息" });
+  const updated = await spreadsheets.updateCells({
+    workspaceId: workspace.id,
+    fileId: uploaded.fileId,
+    expectedVersion: before.version,
+    sheet: "人员信息",
+    edits: [{ cell: "B2", value: "大工作区更新通过" }],
+  });
+  assert.equal(updated.modified, true);
+
+  // When a real quota ceiling is exceeded, reject with AGENT_WORKSPACE_QUOTA_EXCEEDED and preserve original workbook
+  const afterOk = await files.readFile({ workspaceId: workspace.id, fileId: uploaded.fileId });
+  const tightFiles = new FileIngestionService({
+    workspaceManager: manager,
+    maxUploadBytes: FILE_LIMITS.uploadMaxBytes,
+    maxTotalBytes: elevenMiB.length + afterOk.bytes.length,
+  });
+  const tightSheets = new SpreadsheetService({ fileIngestionService: tightFiles });
+  const beforeTight = await tightSheets.inspect({ workspaceId: workspace.id, fileId: uploaded.fileId, sheet: "人员信息" });
+  await assert.rejects(
+    () => tightSheets.updateCells({
+      workspaceId: workspace.id,
+      fileId: uploaded.fileId,
+      expectedVersion: beforeTight.version,
+      sheet: "人员信息",
+      edits: [{ cell: "B2", value: "超出配额的长文本".repeat(60) }],
+    }),
+    (error) => error.code === "AGENT_WORKSPACE_QUOTA_EXCEEDED",
+  );
+  assert.deepEqual((await files.readFile({ workspaceId: workspace.id, fileId: uploaded.fileId })).bytes, afterOk.bytes);
+});

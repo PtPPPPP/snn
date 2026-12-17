@@ -21,7 +21,8 @@ import { FileIngestionService } from "../src/agent/workspace.mjs";
 import { AttachmentContextResolver } from "../src/agent/session.mjs";
 import { PublicAgentOwnershipStore } from "../src/agent/bff.mjs";
 import { createPublicAgentBff } from "../src/agent/bff.mjs";
-import { buildTestPdf, buildTestXlsx } from "./helpers/document-fixtures.mjs";
+import { buildTestDocx, buildTestPdf, buildTestXlsx, docxDocumentXml } from "./helpers/document-fixtures.mjs";
+import { FILE_LIMITS } from "../src/agent/documents/file-limits.mjs";
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 // SNN_DSH_ROOT lets the suite target a pinned DSH build elsewhere, for example
@@ -105,12 +106,17 @@ async function bootPublicReal(label, shared = {}) {
   const defaultWs = await workspaceManager.register(defaultWsRoot, { id: "snn-workspace-default" });
   const metadataStore = new SessionMetadataStore(metadataRoot);
   const ownershipStore = new PublicAgentOwnershipStore(ownershipRoot);
-  const ingestion = new FileIngestionService({ workspaceManager });
+  const ingestion = new FileIngestionService({
+    workspaceManager,
+    maxUploadBytes: shared.maxUploadBytes ?? FILE_LIMITS.uploadMaxBytes,
+    maxTotalBytes: shared.workspaceQuotaBytes ?? FILE_LIMITS.workspaceQuotaBytes,
+  });
   const attachmentResolver = new AttachmentContextResolver({ fileInventory: ingestion });
 
   const configForRuntime = {
     sdkPath, toolHostPath, runtimeExecutable: process.execPath, runtimeArguments: [runnerPath], cordisConfig: cordis,
     runtimeCwd: defaultWsRoot, provider: "deepseek-official", model: "snn-pub-e2e-model", requestTimeoutMs: 120_000, shutdownTimeoutMs: 10_000,
+    ...(shared.workspaceQuotaBytes ? { workspaceQuotaBytes: shared.workspaceQuotaBytes } : {}),
     environment: { PATH: process.env.PATH, DEEPSEEK_API_KEY: "test-key", DEEPSEEK_BASE_URL: llm.url, DSH_SESSION_ROOT: persistence, DSH_CWD: defaultWsRoot, DSH_HOME: join(defaultWsRoot, ".home"), DSH_AGENTS_HOME: join(defaultWsRoot, ".agents") },
   };
 
@@ -476,4 +482,101 @@ test("public CORS and cookie sanitization", options, async (t) => {
   // no origin on mutating blocked
   const noOrigin = await fetch(`${env.baseUrl}/api/agent/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(noOrigin.status, 403);
+});
+
+test("public edits, Agent edit, and workspace.word.patch share configured workspace quota past 10 MiB and distinguish real quota rejection", options, async (t) => {
+  const origin = "https://snnai.cn";
+  const env = await bootPublicReal("quota");
+  t.after(() => env.close());
+
+  const cr = await fetch(`${env.baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  assert.equal(cr.status, 201);
+  const sid = (await cr.json()).sessionId;
+  const cookie = cr.headers.get("set-cookie").split(";")[0];
+
+  // Upload 11 MiB binary attachment (exceeds legacy 10 MiB default)
+  const bigBin = Buffer.alloc(11 * 1024 * 1024, 71);
+  const upBig = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/files`, {
+    method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "large.bin" }, body: bigBin,
+  });
+  assert.equal(upBig.status, 201);
+
+  const upText = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/files`, {
+    method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "note.md" }, body: "OLD_NOTE_VAL",
+  });
+  assert.equal(upText.status, 201);
+  const textFile = (await upText.json()).file;
+
+  const docxV1 = buildTestDocx(docxDocumentXml([{ text: "原始WORD内容" }]));
+  const upDocx = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/files`, {
+    method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "doc.docx" }, body: docxV1,
+  });
+  assert.equal(upDocx.status, 201);
+  const docxFile = (await upDocx.json()).file;
+
+  // 1. Public direct text edit past 10 MiB succeeds
+  const pubEdit = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/files/${textFile.fileId}/content`, {
+    method: "PUT", headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ content: "PUBLIC_EDITED_VAL", baseSha256: textFile.sha256 }),
+  });
+  assert.equal(pubEdit.status, 200);
+
+  // 2. Real Agent edit tool + workspace.word.patch past 10 MiB succeed
+  env.llm.set([
+    { payloads: toolPayloads("q-read-1", "read", { file_path: "note.md" }) },
+    { payloads: toolPayloads("q-edit-1", "edit", { file_path: "note.md", old_string: "PUBLIC_EDITED_VAL", new_string: "AGENT_EDITED_VAL" }) },
+    { payloads: toolPayloads("q-word-patch-1", "workspace.word.patch", { file_id: docxFile.fileId, expected_version: docxFile.sha256, find: "原始WORD内容", replace: "新版WORD内容" }) },
+    { payloads: textPayloads("QUOTA_OK_DONE") },
+  ]);
+  const runOk = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/runs`, {
+    method: "POST", headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ message: "edit note and patch docx" }),
+  });
+  assert.equal(runOk.status, 200);
+  const okSse = await sse(runOk);
+  assertTerminal(okSse.events, "run.completed");
+  assert.match(deltaText(okSse.events), /QUOTA_OK_DONE/);
+
+  const noteBytes = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/files/${textFile.fileId}`, { headers: { origin, cookie } });
+  assert.equal(await noteBytes.text(), "AGENT_EDITED_VAL");
+  const docxPrev = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/files/${docxFile.fileId}/preview`, { headers: { origin, cookie } });
+  assert.match((await docxPrev.json()).content, /新版WORD内容/);
+
+  // 3. Genuine quota exhaustion rejects with AGENT_WORKSPACE_QUOTA_EXCEEDED (not INVALID_DOCUMENT) and leaves original DOCX untouched
+  const afterDocxRes = await fetch(`${env.baseUrl}/api/agent/sessions/${sid}/files/${docxFile.fileId}`, { headers: { origin, cookie } });
+  const afterDocxBuf = Buffer.from(await afterDocxRes.arrayBuffer());
+  const docxShaAfter = createHash("sha256").update(afterDocxBuf).digest("hex");
+
+  const smallBin = Buffer.alloc(4096, 65);
+  const tightQuota = smallBin.length + docxV1.length + 10;
+  const envTight = await bootPublicReal("quota-tight", { workspaceQuotaBytes: tightQuota });
+  t.after(() => envTight.close());
+  const cr2 = await fetch(`${envTight.baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  const sid2 = (await cr2.json()).sessionId;
+  const cookie2 = cr2.headers.get("set-cookie").split(";")[0];
+  await fetch(`${envTight.baseUrl}/api/agent/sessions/${sid2}/files`, {
+    method: "POST", headers: { origin, cookie: cookie2, "content-type": "application/octet-stream", "x-snn-file-name": "pad.bin" }, body: smallBin,
+  });
+  const upDoc2 = await fetch(`${envTight.baseUrl}/api/agent/sessions/${sid2}/files`, {
+    method: "POST", headers: { origin, cookie: cookie2, "content-type": "application/octet-stream", "x-snn-file-name": "doc.docx" }, body: docxV1,
+  });
+  const doc2 = (await upDoc2.json()).file;
+  const doc2Version = createHash("sha256").update(docxV1).digest("hex");
+
+  envTight.llm.set([
+    { payloads: toolPayloads("qt-word-patch", "workspace.word.patch", { file_id: doc2.fileId, expected_version: doc2Version, find: "原始WORD内容", replace: "超配额内容".repeat(200) }) },
+    { payloads: textPayloads("TIGHT_DONE") },
+  ]);
+  const runTight = await fetch(`${envTight.baseUrl}/api/agent/sessions/${sid2}/runs`, {
+    method: "POST", headers: { origin, cookie: cookie2, "content-type": "application/json" },
+    body: JSON.stringify({ message: "patch docx over quota" }),
+  });
+  assert.equal(runTight.status, 200);
+  const tightSse = await sse(runTight);
+  assertTerminal(tightSse.events, "run.completed");
+  const toolResultSeen = envTight.llm.requests.some((req) => JSON.stringify(req).includes("AGENT_WORKSPACE_QUOTA_EXCEEDED"));
+  assert.equal(toolResultSeen, true, "expected distinct AGENT_WORKSPACE_QUOTA_EXCEEDED error in tool result");
+  const unchangedDoc2 = Buffer.from(await (await fetch(`${envTight.baseUrl}/api/agent/sessions/${sid2}/files/${doc2.fileId}`, { headers: { origin, cookie: cookie2 } })).arrayBuffer());
+  assert.deepEqual(unchangedDoc2, docxV1);
+  assert.ok(docxShaAfter);
 });

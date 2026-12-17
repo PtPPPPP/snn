@@ -56,18 +56,13 @@ async function installDeterministicMocks(page) {
 }
 
 async function ensureTheme(page, theme) {
-  const current = await page.evaluate(() => document.documentElement.dataset.theme || "light");
-  if (current !== theme) {
-    const label = theme === "dark" ? "切换为黑夜模式" : "切换为浅色模式";
-    await page.getByRole("button", { name: label }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-  }
+  await page.emulateMedia({ colorScheme: theme });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await page.waitForTimeout(220);
 }
 
-const NINE_SCENES = [
+const SCENES = [
   { route: "/", name: "home", ready: async (page) => expect(page.getByRole("heading", { level: 1, name: /从一条线，/ })).toBeVisible() },
-  { route: "/#projects", name: "projects", ready: async (page) => expect(page.locator("#projects h2")).toBeVisible() },
   { route: "/learn/neural-networks", name: "learn", ready: async (page) => expect(page.getByRole("heading", { level: 1, name: /从一条分类线/ })).toBeVisible() },
   { route: "/play/rocket", name: "rocket", ready: async (page) => expect(page.getByRole("button", { name: "开始回收" })).toBeVisible() },
   { route: "/play/rocket/explain", name: "explain", ready: async (page) => expect(page.getByLabel("飞行进度")).toBeVisible() },
@@ -79,32 +74,27 @@ const NINE_SCENES = [
 
 for (const [width, height] of [[1440, 900], [390, 844]]) {
   for (const theme of ["light", "dark"]) {
-    test(`9 scenes render cleanly at ${width}x${height} in ${theme} theme`, async ({ page }) => {
+    test(`8 scenes render cleanly at ${width}x${height} in ${theme} theme`, async ({ page }) => {
       test.setTimeout(120_000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.setViewportSize({ width, height });
       await installDeterministicMocks(page);
 
-      for (const scene of NINE_SCENES) {
+      for (const scene of SCENES) {
         await page.goto(scene.route, { waitUntil: "networkidle" });
         await expect(page.locator("main")).toBeVisible();
         await expect(page.locator("[data-site-shell]")).toHaveCount(1);
         await scene.ready(page);
         await ensureTheme(page, theme);
 
-        const expectedBg = theme === "dark" ? "rgb(21, 21, 21)" : "rgb(247, 248, 250)";
+        const expectedBg = theme === "dark" ? "rgb(0, 0, 0)" : "rgb(242, 242, 247)";
         await expect(page.locator("body")).toHaveCSS("background-color", expectedBg);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-        if (scene.name === "projects") {
-          const box = await page.locator("#projects").boundingBox();
-          expect(box).not.toBeNull();
-          await page.evaluate(() => document.getElementById("projects")?.scrollIntoView({ behavior: "instant" }));
-        }
         await page.screenshot({
           path: `.preview/visual-redesign/qa-${scene.name}-${width}-${theme}.png`,
-          fullPage: scene.name !== "projects",
+          fullPage: true,
         });
       }
       expect(errors).toEqual([]);
@@ -113,14 +103,14 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
 }
 
 for (const width of [320, 360, 375, 412, 430, 768]) {
-  test(`no horizontal overflow across all 9 scenes at ${width}px`, async ({ page }) => {
+  test(`no horizontal overflow across all 8 scenes at ${width}px`, async ({ page }) => {
     test.setTimeout(90_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewportSize({ width, height: 844 });
     await installDeterministicMocks(page);
 
-    for (const scene of NINE_SCENES) {
+    for (const scene of SCENES) {
       await page.goto(scene.route, { waitUntil: "load" });
       await expect(page.locator("main")).toBeVisible();
       await scene.ready(page);
@@ -256,12 +246,6 @@ test("continuous experiment nav, active states, and 44px mobile touch targets", 
   await expect(labNav).toBeVisible();
   await expect(labNav.getByRole("link", { name: "01 神经网络基础" })).toHaveAttribute("aria-current", "page");
 
-  // /#projects marks 项目 active
-  await page.goto("/#projects", { waitUntil: "networkidle" });
-  const menuSummary = page.locator("header[data-site-shell] details summary");
-  await menuSummary.click();
-  await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "项目", exact: true })).toHaveAttribute("aria-current", "location");
-
   // /news mobile menu marks 资讯 active
   await page.goto("/news", { waitUntil: "networkidle" });
   await page.locator("header[data-site-shell] details summary").click();
@@ -274,9 +258,9 @@ test("desktop 1440px outer frame left edges align and explain page has semantic 
 
   await page.goto("/", { waitUntil: "networkidle" });
   const brandLeft = await page.locator("header[data-site-shell] a").first().evaluate((el) => Math.round(el.getBoundingClientRect().left));
-  const projectsLeft = await page.locator("#projects").evaluate((el) => Math.round(el.getBoundingClientRect().left));
+  const activitiesLeft = await page.locator("#activities").evaluate((el) => Math.round(el.getBoundingClientRect().left));
   expect(Math.abs(brandLeft - 48)).toBeLessThanOrEqual(2);
-  expect(Math.abs(projectsLeft - brandLeft)).toBeLessThanOrEqual(2);
+  expect(Math.abs(activitiesLeft - brandLeft)).toBeLessThanOrEqual(2);
 
   await page.goto("/news", { waitUntil: "networkidle" });
   const newsLeft = await page.locator("main h1").evaluate((el) => Math.round(el.getBoundingClientRect().left));

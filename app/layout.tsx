@@ -45,7 +45,7 @@ const navigationRules = JSON.stringify({
 });
 
 // Close the mobile navigation dropdown immediately before JS hydration so
-// anchor jumps (e.g. /#projects) never leave the drawer covering the heading.
+// anchor jumps (e.g. /#activities) never leave the drawer covering the heading.
 const preHydrationNavScript = `(function(){function closeNav(){var d=document.querySelector('header[data-site-shell] details[open]');if(d)d.open=false;return d;}document.addEventListener('click',function(e){var t=e.target;if(t&&t.closest&&t.closest('#site-navigation a[href],header[data-site-shell] a[href]'))closeNav();});document.addEventListener('pointerdown',function(e){var s=document.querySelector('header[data-site-shell]');var d=s&&s.querySelector('details[open]');if(d&&e.target instanceof Node&&!s.contains(e.target))d.open=false;});document.addEventListener('keydown',function(e){if(e.key==='Escape'){var d=closeNav();var sum=d&&d.querySelector('summary');if(sum)sum.focus();}});window.addEventListener('hashchange',closeNav);window.addEventListener('pageshow',closeNav);})();`;
 
 export default function RootLayout({
@@ -57,7 +57,7 @@ export default function RootLayout({
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
-        <script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem('snn-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}` }} />
+        <script dangerouslySetInnerHTML={{ __html: `try{var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}` }} />
         <script dangerouslySetInnerHTML={{ __html: preHydrationNavScript }} />
         <script type="speculationrules" dangerouslySetInnerHTML={{ __html: navigationRules }} />
       </head>

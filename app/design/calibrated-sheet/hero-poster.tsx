@@ -23,8 +23,8 @@ const coordinate = (n: number) => 2 * n - 1;
 const fmt = (n: number) => (Math.abs(n) < 0.00005 ? '0' : Number(n.toFixed(4)).toString());
 
 const CX = 500;
-const CY = 250;
-const SCALE = 195;
+const CY = 220;
+const SCALE = 175;
 
 function toSvg(x1: number, x2: number): [number, number] {
   return [CX + x1 * SCALE, CY - x2 * SCALE];
@@ -91,7 +91,6 @@ export default function HeroPoster() {
   const misclassified = evaluated.filter((item) => !item.correct).length;
   const solved = misclassified === 0;
 
-  // Detect per-sample flips and solved transitions to emit Quantized Signal Pulses
   useEffect(() => {
     const currentLabels = evaluated.map((item) => item.predLabel);
     if (prevLabelsRef.current) {
@@ -125,7 +124,7 @@ export default function HeroPoster() {
     if (!svg) return 0;
     const rect = svg.getBoundingClientRect();
     const vbX = ((clientX - rect.left) / rect.width) * 1000;
-    const vbY = ((clientY - rect.top) / rect.height) * 500;
+    const vbY = ((clientY - rect.top) / rect.height) * 440;
     const mx = vbX - CX;
     const my = CY - vbY;
     return Math.atan2(my, mx);
@@ -171,13 +170,12 @@ export default function HeroPoster() {
   const lineX2 = CX + dirSvgX * lineReach;
   const lineY2 = CY + dirSvgY * lineReach;
 
-  const handleReach = 205;
+  const handleReach = 185;
   const hAx = CX + dirSvgX * handleReach;
   const hAy = CY + dirSvgY * handleReach;
   const hBx = CX - dirSvgX * handleReach;
   const hBy = CY - dirSvgY * handleReach;
 
-  // Half-plane polygon for positive side (w1*x1 + w2*x2 > 0 -> SVG offset +(w1, -w2))
   const normSvgX = w1;
   const normSvgY = -w2;
   const halfExtent = 1200;
@@ -188,11 +186,36 @@ export default function HeroPoster() {
   const w2Color = valueColor(w2);
 
   return (
-    <section className={s.heroWrap} aria-label="SNN 实时计算首屏">
+    <section className={s.heroWrap} aria-label="SNN 首页">
+      {/* Editorial Header cleanly separated above the interactive stage */}
+      <div className={s.heroIntro}>
+        <p className={s.heroEyebrow}>SNN 学生科技社团</p>
+        <h1 className={s.displayWord}>
+          从一条线，<span>看见智能。</span>
+        </h1>
+        <p className={s.subtitleLine}>
+          亲手拖动下面的分类边界，从直观几何走进神经网络、智能控制与 AI 工程实践。
+        </p>
+        <div className={s.heroCtaRow}>
+          <IntentLink href="/learn/neural-networks" className={s.btnPrimary}>
+            进入神经网络课 →
+          </IntentLink>
+          <IntentLink href="/play/rocket" className={s.btnTinted}>
+            火箭回收实验
+          </IntentLink>
+          <IntentLink href="/ai" className={s.btnTinted}>
+            SNN AI 工作台
+          </IntentLink>
+        </div>
+      </div>
+
+      {/* Signature Interactive Stage Card */}
       <div className={s.poster}>
-        {/* Top corner metadata & 2->1 character mini-network */}
         <div className={s.posterTopMeta}>
-          <span className={s.posterTag}>00 / 实时计算 · (x₁, x₂) ∈ [-1, 1]</span>
+          <div className={s.posterHeadCopy}>
+            <span className={s.posterTag}>线性分类边界 · 交互实验</span>
+            <span className={s.posterSubTag}>坐标范围 (x₁, x₂) ∈ [-1, 1]</span>
+          </div>
 
           <button
             type="button"
@@ -200,7 +223,7 @@ export default function HeroPoster() {
             aria-expanded={mobileNetOpen}
             onClick={() => setMobileNetOpen((v) => !v)}
           >
-            {mobileNetOpen ? '收起 2→1' : `w₁ ${fmt(w1)} · w₂ ${fmt(w2)} [2→1]`}
+            {mobileNetOpen ? '收起网络图' : `w₁ ${fmt(w1)} · w₂ ${fmt(w2)}`}
           </button>
 
           <div className={s.miniNetCard} data-mobile-open={mobileNetOpen ? 'true' : 'false'}>
@@ -211,73 +234,65 @@ export default function HeroPoster() {
             <svg
               className={s.miniNetSvg}
               data-snn-mini-network="true"
-              viewBox="0 0 224 76"
+              viewBox="0 0 224 72"
               aria-label={`2 到 1 线性网络，w1=${fmt(w1)}，w2=${fmt(w2)}`}
             >
-              {/* Character dotted connections */}
-              <text x="86" y="25" fill={w1Color} fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
+              <text x="86" y="24" fill={w1Color} fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 · · {w1 >= 0 ? '+' : '−'} · ·
               </text>
-              <text x="86" y="59" fill={w2Color} fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
+              <text x="86" y="56" fill={w2Color} fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 · · {w2 >= 0 ? '+' : '−'} · ·
               </text>
-              {/* Input nodes */}
-              <circle cx="22" cy="20" r="13" fill="none" stroke="var(--sheet-rule)" strokeWidth="1.2" />
+              <circle cx="22" cy="20" r="12" fill="none" stroke="var(--sheet-rule)" strokeWidth="1.2" />
               <text x="22" y="24" fill="var(--sheet-ink)" fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 x₁
               </text>
-              <circle cx="22" cy="56" r="13" fill="none" stroke="var(--sheet-rule)" strokeWidth="1.2" />
-              <text x="22" y="60" fill="var(--sheet-ink)" fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
+              <circle cx="22" cy="52" r="12" fill="none" stroke="var(--sheet-rule)" strokeWidth="1.2" />
+              <text x="22" y="56" fill="var(--sheet-ink)" fontSize="11" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 x₂
               </text>
-              {/* Live weight readouts */}
-              <text x="86" y="13" fill={w1Color} fontSize="10.5" fontFamily="var(--snn-font-mono)" textAnchor="middle">
+              <text x="86" y="12" fill={w1Color} fontSize="10.5" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 w₁ {w1 >= 0 ? '+' : ''}{w1.toFixed(2)}
               </text>
-              <text x="86" y="72" fill={w2Color} fontSize="10.5" fontFamily="var(--snn-font-mono)" textAnchor="middle">
+              <text x="86" y="68" fill={w2Color} fontSize="10.5" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 w₂ {w2 >= 0 ? '+' : ''}{w2.toFixed(2)}
               </text>
-              {/* Output sum node */}
               <circle
                 cx="182"
-                cy="38"
-                r="17"
+                cy="36"
+                r="16"
                 fill="none"
                 stroke={solved ? 'var(--opening-class-1)' : 'var(--sheet-ink)'}
-                strokeWidth="1.4"
+                strokeWidth="1.5"
               />
-              <text x="182" y="42" fill="var(--sheet-ink)" fontSize="12" fontFamily="var(--snn-font-mono)" textAnchor="middle">
+              <text x="182" y="40" fill="var(--sheet-ink)" fontSize="12" fontFamily="var(--snn-font-mono)" textAnchor="middle">
                 s
               </text>
             </svg>
           </div>
         </div>
 
-        {/* Center Stage: Staggered Display Typography + Interactive Decision Boundary */}
+        {/* Unobstructed Interactive Decision Boundary Canvas */}
         <div className={s.posterStage}>
           <svg
             ref={svgRef}
             className={s.fieldSvg}
             data-snn-hero-field="true"
-            viewBox="0 0 1000 500"
+            viewBox="0 0 1000 440"
             preserveAspectRatio="xMidYMid meet"
             role="img"
             aria-label={`可旋转分类边界实验：当前旋转角度 ${angleDeg} 度，误判 ${misclassified} 个，共 8 个样本点。`}
           >
-            {/* Half-plane subtle tints */}
             <polygon points={posPoly} fill="var(--sheet-pos-tint)" />
             <polygon points={negPoly} fill="var(--sheet-neg-tint)" />
 
-            {/* Coordinate axes */}
             <g className={s.entranceAxis} stroke="var(--sheet-rule)" strokeWidth="1">
-              <line x1="80" y1={CY} x2="920" y2={CY} />
-              <line x1={CX} y1="24" x2={CX} y2="476" />
-              {/* Center origin crosshair */}
-              <line x1={CX - 8} y1={CY} x2={CX + 8} y2={CY} stroke="var(--sheet-ink)" strokeWidth="1.2" />
-              <line x1={CX} y1={CY - 8} x2={CX} y2={CY + 8} stroke="var(--sheet-ink)" strokeWidth="1.2" />
+              <line x1="120" y1={CY} x2="880" y2={CY} />
+              <line x1={CX} y1="24" x2={CX} y2="416" />
+              <line x1={CX - 7} y1={CY} x2={CX + 7} y2={CY} stroke="var(--sheet-ink)" strokeWidth="1.2" />
+              <line x1={CX} y1={CY - 7} x2={CX} y2={CY + 7} stroke="var(--sheet-ink)" strokeWidth="1.2" />
             </g>
 
-            {/* Origin label */}
             <text
               x={CX + 12}
               y={CY + 16}
@@ -285,10 +300,9 @@ export default function HeroPoster() {
               fontSize="11"
               fontFamily="var(--snn-font-mono)"
             >
-              +(0,0)
+              (0, 0)
             </text>
 
-            {/* Perpendicular residual dashed lines for misclassified samples */}
             {evaluated.map((item) =>
               !item.correct ? (
                 <line
@@ -298,14 +312,13 @@ export default function HeroPoster() {
                   x2={item.fx}
                   y2={item.fy}
                   stroke="var(--opening-class-0)"
-                  strokeWidth="1.35"
+                  strokeWidth="1.4"
                   strokeDasharray="4 4"
-                  opacity="0.88"
+                  opacity="0.85"
                 />
               ) : null,
             )}
 
-            {/* 8 sample points (0 = hollow red square, 1 = solid green square) */}
             {evaluated.map((item, idx) => {
               const color = item.trueLabel === 1 ? 'var(--opening-class-1)' : 'var(--opening-class-0)';
               const pulseKey = pulsedIndices[item.index];
@@ -313,11 +326,11 @@ export default function HeroPoster() {
                 <g
                   key={`pt-${item.index}`}
                   className={s.entrancePoint}
-                  style={{ animationDelay: `${50 + idx * 20}ms` }}
+                  style={{ animationDelay: `${40 + idx * 18}ms` }}
                 >
                   {pulseKey ? (
                     <g key={`pulse-${pulseKey}`} transform={`translate(${item.px}, ${item.py})`} className={s.pulseRing}>
-                      <rect x="-12" y="-12" width="24" height="24" fill="none" stroke={color} strokeWidth="1.4" />
+                      <circle cx="0" cy="0" r="13" fill="none" stroke={color} strokeWidth="1.4" />
                       <text
                         x="14"
                         y="-10"
@@ -331,21 +344,19 @@ export default function HeroPoster() {
                   ) : null}
 
                   {item.trueLabel === 0 ? (
-                    <rect
-                      x={item.px - 7}
-                      y={item.py - 7}
-                      width="14"
-                      height="14"
-                      fill="var(--sheet-bg)"
+                    <circle
+                      cx={item.px}
+                      cy={item.py}
+                      r="7"
+                      fill="var(--sheet-paper)"
                       stroke={color}
-                      strokeWidth="2.2"
+                      strokeWidth="2.4"
                     />
                   ) : (
-                    <rect
-                      x={item.px - 7}
-                      y={item.py - 7}
-                      width="14"
-                      height="14"
+                    <circle
+                      cx={item.px}
+                      cy={item.py}
+                      r="7.5"
                       fill={color}
                     />
                   )}
@@ -365,7 +376,6 @@ export default function HeroPoster() {
               );
             })}
 
-            {/* Interactive Decision Boundary */}
             <g
               className={s.interactiveLineZone}
               tabIndex={0}
@@ -391,10 +401,8 @@ export default function HeroPoster() {
                 }
               }}
             >
-              {/* Wide invisible hit target for easy touch/mouse grabbing */}
               <line x1={lineX1} y1={lineY1} x2={lineX2} y2={lineY2} stroke="transparent" strokeWidth="44" />
 
-              {/* Visible decision line */}
               <line
                 key={`line-${sweepKey}`}
                 className={sweepKey > 0 ? s.lineSweep : undefined}
@@ -402,21 +410,20 @@ export default function HeroPoster() {
                 y1={lineY1}
                 x2={lineX2}
                 y2={lineY2}
-                stroke={solved ? 'var(--opening-class-1)' : 'var(--sheet-line-stroke)'}
-                strokeWidth={dragging ? '2.6' : '1.75'}
+                stroke={solved ? 'var(--opening-class-1)' : 'var(--accent)'}
+                strokeWidth={dragging ? '2.8' : '2'}
               />
 
-              {/* Two large 48px-equivalent handle rings */}
               <circle cx={hAx} cy={hAy} r="24" fill="transparent" />
               <circle
                 cx={hAx}
                 cy={hAy}
                 r="11"
                 fill="var(--sheet-paper)"
-                stroke={solved ? 'var(--opening-class-1)' : 'var(--sheet-ink)'}
-                strokeWidth={dragging ? '2.2' : '1.6'}
+                stroke={solved ? 'var(--opening-class-1)' : 'var(--accent)'}
+                strokeWidth={dragging ? '2.4' : '1.8'}
               />
-              <circle cx={hAx} cy={hAy} r="2.5" fill={solved ? 'var(--opening-class-1)' : 'var(--sheet-ink)'} />
+              <circle cx={hAx} cy={hAy} r="3" fill={solved ? 'var(--opening-class-1)' : 'var(--accent)'} />
 
               <circle cx={hBx} cy={hBy} r="24" fill="transparent" />
               <circle
@@ -424,56 +431,42 @@ export default function HeroPoster() {
                 cy={hBy}
                 r="11"
                 fill="var(--sheet-paper)"
-                stroke={solved ? 'var(--opening-class-1)' : 'var(--sheet-ink)'}
-                strokeWidth={dragging ? '2.2' : '1.6'}
+                stroke={solved ? 'var(--opening-class-1)' : 'var(--accent)'}
+                strokeWidth={dragging ? '2.4' : '1.8'}
               />
-              <circle cx={hBx} cy={hBy} r="2.5" fill={solved ? 'var(--opening-class-1)' : 'var(--sheet-ink)'} />
+              <circle cx={hBx} cy={hBy} r="3" fill={solved ? 'var(--opening-class-1)' : 'var(--accent)'} />
 
-              {/* Drag / angle callout near handle */}
               <g transform={`translate(${hAx + 16}, ${hAy + 6})`}>
                 <rect
                   x="0"
                   y="-14"
-                  width={dragging ? 78 : 96}
-                  height="22"
-                  rx="4"
+                  width={dragging ? 78 : 88}
+                  height="24"
+                  rx="12"
                   fill="var(--sheet-paper)"
                   stroke="var(--sheet-rule)"
                 />
                 <text
-                  x="8"
-                  y="1"
+                  x="11"
+                  y="2"
                   fill="var(--sheet-ink)"
                   fontSize="11"
-                  fontFamily="var(--snn-font-mono)"
+                  fontFamily="var(--snn-font-body)"
                 >
-                  {dragging ? `θ = ${angleDeg}°` : '↻ 拖动旋转'}
+                  {dragging ? `θ = ${angleDeg}°` : '拖动旋转'}
                 </text>
               </g>
             </g>
           </svg>
-
-          {/* Staggered Display Typography crossing the poster */}
-          <div className={s.heroTitleLayer}>
-            <div className={s.titleBlockTop}>
-              <h1 className={s.displayWord}>从一条线，</h1>
-              <p className={s.subtitleLine}>SNN 学生科技社团 · 神经网络、火箭控制与开源共创</p>
-            </div>
-            <div className={s.titleBlockBottom}>
-              <p className={s.displayWord} aria-hidden="true">
-                看见智能。
-              </p>
-            </div>
-          </div>
         </div>
 
-        {/* Live calculation & tactile step controls */}
+        {/* Live calculation & Apple segmented controls */}
         <div className={s.posterControls}>
           <div className={s.readoutCluster}>
             <span className={s.statusBadge} data-solved={solved ? 'true' : 'false'}>
               {solved ? '✓' : '×'} θ = {angleDeg}° · 误判 {misclassified} / {evaluated.length}
             </span>
-            <span className={s.mono} style={{ fontSize: 12, color: 'var(--sheet-muted)' }}>
+            <span className={s.formulaReadout}>
               s = {fmt(w1)}x₁ {w2 < 0 ? '−' : '+'} {fmt(Math.abs(w2))}x₂
             </span>
           </div>
@@ -493,9 +486,7 @@ export default function HeroPoster() {
           {solved && (
             <div className={s.solvedCallout} role="status">
               <p className={s.solvedQuestion}>
-                <strong className={s.mono} style={{ color: 'var(--opening-class-1)', marginRight: 8 }}>
-                  8/8 全部分开
-                </strong>
+                <strong className={s.solvedTag}>8/8 全部分开</strong>
                 “只靠绕中心旋转就够了——如果两组点都在中心同一侧呢？”
               </p>
               <div className={s.solvedActions}>
@@ -508,24 +499,6 @@ export default function HeroPoster() {
               </div>
             </div>
           )}
-        </div>
-
-        {/* Steady-state bottom rail: zero-interaction visitors can go anywhere immediately */}
-        <div className={s.posterBottomRail}>
-          <div className={s.railActions}>
-            <IntentLink href="/learn/neural-networks" className={s.btnPrimary}>
-              进入神经网络课 →
-            </IntentLink>
-            <IntentLink href="/play/rocket" className={s.btnGhost}>
-              火箭回收实验
-            </IntentLink>
-            <IntentLink href="/ai" className={s.btnGhost}>
-              SNN AI 工作台
-            </IntentLink>
-          </div>
-          <a href="#learning-lab" className={s.scrollHint}>
-            ↓ 向下看正在运行的现场
-          </a>
         </div>
       </div>
     </section>

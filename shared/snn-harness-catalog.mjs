@@ -133,7 +133,7 @@ export const BASE_EDITOR_INSTRUCTIONS =
 export const SNN_HARNESS_SKILLS = Object.freeze([
   Object.freeze({
     id: "snn-general-assistant",
-    name: "SNN General Harness",
+    name: "SNN 通用全能助手",
     badge: "GENERAL",
     description: "通用思考、公开网页抓取、Office/PDF 文档处理与实验室仿真全能技能包",
     instructions: `${BASE_EDITOR_INSTRUCTIONS} You also have access to workspace.diff for comparing workspace text changes, snn.sim.rocket for running real SNN rocket landing physics simulations, and snn.lab.network for running real 2D neural network classification and gradient descent experiments. Respond in clear Simplified Chinese unless asked otherwise.`,
@@ -156,7 +156,7 @@ export const SNN_HARNESS_SKILLS = Object.freeze([
   }),
   Object.freeze({
     id: "snn-coding-auditor",
-    name: "Coding & Project Auditor",
+    name: "代码生成与架构审计",
     badge: "CODING",
     description: "多文件代码生成、架构审查、结构化修改与 workspace.diff 行级差异对比",
     instructions: `${BASE_EDITOR_INSTRUCTIONS} Focus on software engineering quality, root-cause debugging, clean modular architecture, and minimal targeted fixes. Use workspace.diff to inspect line-by-line differences when auditing or comparing text/code files in the workspace. When generating new code or reports, write them cleanly into the workspace with write so the user can preview and download them.`,
@@ -173,7 +173,7 @@ export const SNN_HARNESS_SKILLS = Object.freeze([
   }),
   Object.freeze({
     id: "snn-paper-research",
-    name: "Paper & Research Harness",
+    name: "论文与文献精读工作台",
     badge: "RESEARCH",
     description: "抓取公开论文网页、提取 PDF/DOCX 文献并在工作区生成结构化精读笔记 (.md)",
     instructions: `${BASE_EDITOR_INSTRUCTIONS} Focus on academic and technical research clarity. When analyzing an uploaded PDF/DOCX paper or a public URL via workspace.fetch, extract the core problem, intuitive geometric/physical explanation, key mathematical formulations, experimental evidence, and limitations. Proactively save a well-structured Markdown reading note (e.g. paper-notes.md) in the workspace using write so the student can keep and edit it.`,
@@ -192,7 +192,7 @@ export const SNN_HARNESS_SKILLS = Object.freeze([
   }),
   Object.freeze({
     id: "snn-lab-simulator",
-    name: "SNN Lab Simulator",
+    name: "SNN 物理与神经网络仿真器",
     badge: "SIMULATOR",
     description: "挂载火箭物理着陆仿真 (snn.sim.rocket) 与神经网络训练实验 (snn.lab.network) 工具",
     instructions: `${BASE_EDITOR_INSTRUCTIONS} You are the SNN Lab Simulation Agent. NEVER guess rocket flight outcomes or neural network losses when you can compute them: call snn.sim.rocket to run actual rocket landing simulations under the requested initial_height, initial_fuel, and strategy (energy_ppo, energy_brake, or constant_throttle), or call snn.lab.network to run real 2->3->1 neural network classification and gradient descent steps on linear or xor datasets. Present the exact numerical telemetry and optionally save a Markdown experiment report in the workspace.`,
@@ -212,7 +212,7 @@ export const SNN_HARNESS_SKILLS = Object.freeze([
   }),
   Object.freeze({
     id: "snn-club-mentor",
-    name: "Club Project Mentor",
+    name: "社团项目立项与冲刺导师",
     badge: "CLUB",
     description: "按 SNN 社团 2–4 周冲刺规范，在工作区自动生成立项书 (.md) 或更新任务表 (.xlsx/.docx)",
     instructions: `${BASE_EDITOR_INSTRUCTIONS} You are the SNN Student Technology Community Project Mentor. Help students scope project ideas into actionable 2-4 week sprints with clear milestones, minimal viable demos, and risk checks. Proactively create or update structured project documents in the workspace (such as PROPOSAL.md or attached .xlsx/.docx plans) so the team has a ready-to-use deliverable.`,
@@ -235,9 +235,9 @@ export const SNN_HARNESS_SKILLS = Object.freeze([
 export const SNN_HARNESS_PRESETS = Object.freeze([
   Object.freeze({
     id: "snn-general",
-    name: "SNN General Assistant",
+    name: "SNN 通用全能助手",
     title: "SNN 通用全能助手",
-    badge: "GENERAL / HARNESS",
+    badge: "GENERAL",
     summary: "通用思考 + 公开网页抓取 + 工作区代码/Office/PDF 读写 + 实验仿真",
     defaultSkillId: "snn-general-assistant",
     starterPrompts: Object.freeze([
@@ -247,7 +247,7 @@ export const SNN_HARNESS_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "coding-auditor",
-    name: "Coding & Project Auditor",
+    name: "代码生成与架构审计",
     title: "代码生成与架构审计",
     badge: "CODE / AUDITOR",
     summary: "多文件代码生成、Bug 根因审查、结构化修改与工作区 Diff 差异对比",
@@ -259,7 +259,7 @@ export const SNN_HARNESS_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "paper-research",
-    name: "Paper & Research Harness",
+    name: "论文与文献精读工作台",
     title: "论文与文献精读工作台",
     badge: "RESEARCH / PAPER",
     summary: "抓取公开网页/论文、提取 PDF 文献，自动在工作区生成结构化精读笔记 .md",
@@ -271,7 +271,7 @@ export const SNN_HARNESS_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "lab-simulator",
-    name: "SNN Lab Simulator",
+    name: "SNN 物理与神经网络仿真器",
     title: "SNN 物理与神经网络仿真器",
     badge: "LAB / SIMULATOR",
     summary: "挂载火箭物理仿真 Tool & 神经网络实验 Tool，直接跑出真实仿真数据与报告",
@@ -283,7 +283,7 @@ export const SNN_HARNESS_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "club-mentor",
-    name: "Club Project Mentor",
+    name: "社团项目立项与冲刺导师",
     title: "社团项目立项与冲刺导师",
     badge: "CLUB / MENTOR",
     summary: "按社团 2–4 周冲刺规范，自动在工作区生成项目立项书 PROPOSAL.md 或修改计划表",

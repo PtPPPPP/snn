@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -776,4 +777,247 @@ test("public agent restores persisted session and workspace across restart for b
   assert.equal(missingRun.status, 404);
   const errJson = await missingRun.json();
   assert.equal(errJson.error.code, "AGENT_SESSION_NOT_FOUND");
+});
+
+test("public BFF preserves EBUSY and corrupt sessions during sweepExpired, recovers after unlock, and deletes truly expired sessions", async (t) => {
+  const workspaceBase = await mkdtemp(join(tmpdir(), "snn-pub-sweep-ws-"));
+  const ownershipRoot = await mkdtemp(join(tmpdir(), "snn-pub-sweep-own-"));
+  const metadataRoot = await mkdtemp(join(tmpdir(), "snn-pub-sweep-meta-"));
+  const runtimeCwd = await mkdtemp(join(tmpdir(), "snn-pub-sweep-rt-"));
+  t.after(async () => {
+    await rm(workspaceBase, { recursive: true, force: true });
+    await rm(ownershipRoot, { recursive: true, force: true });
+    await rm(metadataRoot, { recursive: true, force: true });
+    await rm(runtimeCwd, { recursive: true, force: true });
+  });
+
+  const workspaceManager = new WorkspaceManager();
+  const defaultWs = await workspaceManager.register(runtimeCwd, { id: "snn-workspace-default" });
+  const metadataStore = new SessionMetadataStore(metadataRoot);
+  const { readFile: fsReadFile } = await import("node:fs/promises");
+  let blockedSessionId = null;
+  const ownershipStore = new PublicAgentOwnershipStore(ownershipRoot, {
+    io: {
+      readFile: async (path, encoding) => {
+        if (blockedSessionId && String(path).endsWith(`${blockedSessionId}.json`)) {
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        }
+        return fsReadFile(path, encoding);
+      },
+    },
+  });
+  const ingestion = new FileIngestionService({ workspaceManager, maxUploadBytes: 1_048_576, maxTotalBytes: 10_485_760 });
+  const attachmentResolver = new AttachmentContextResolver({ fileInventory: ingestion });
+  const fakeRuntime = {
+    async createSession({ sessionId }) { return { sessionId }; },
+    async resumeSession({ sessionId }) { return { sessionId }; },
+    async sendMessage({ sessionId }) {
+      const runId = `snn-run-${randomUUID()}`;
+      return {
+        runId,
+        events: (async function* () {
+          yield { type: "run.started", runId, sessionId, timestamp: new Date().toISOString() };
+          yield { type: "run.completed", runId, sessionId, timestamp: new Date().toISOString() };
+        })(),
+      };
+    },
+    async abort() {},
+    async dispose() {},
+  };
+  const manager = new AgentRuntimeManager({ createRuntime: () => fakeRuntime });
+  const runtimeRegistry = new WorkspaceRuntimeRegistry({ createManager: async () => manager });
+  const controller = new AgentSessionController({
+    manager, toolMetadata: BUILT_IN_TOOL_METADATA, maxMessageLength: 1000,
+    capabilityResolver: createDefaultCapabilityResolver(), workspace: defaultWs,
+    workspaceManager, metadataStore, runtimeRegistry, attachmentContextResolver: attachmentResolver,
+  });
+  const warnings = [];
+  const publicConfig = {
+    enabled: true, workspaceBase, ownershipRoot, cookieName: "snn_agent_owner", cookieSecure: false,
+    sessionTtlMs: 24 * 60 * 60 * 1000,
+    limits: { maxSessionsGlobal: 100, maxSessionsPerOwner: 10, maxActiveRunsGlobal: 20, maxActiveRunsPerOwner: 3, maxActiveWorkspaces: 100 },
+  };
+  const config = {
+    host: "127.0.0.1", port: 0, allowedOrigins: ["https://snnai.cn"],
+    upstreamBaseUrl: "http://127.0.0.1:8000/v1", upstreamApiKey: "", model: "test-model",
+    statusTimeoutMs: 40, chatConnectTimeoutMs: 40, streamIdleTimeoutMs: 40, maxOutputTokens: 128, maxBodyBytes: 65536, systemPrompt: "test",
+    agent: { enabled: true, host: "127.0.0.1", port: 0, maxBodyBytes: 16384, messageMaxLength: 16384 },
+    publicAgent: publicConfig, webSearch: null,
+  };
+  const bff = createPublicAgentBff({
+    config, publicConfig, controller, workspaceManager, metadataStore, runtimeRegistry,
+    ingestionService: ingestion, ownershipStore, workspaceBase,
+    logger: { info() {}, error() {}, warn: (msg) => warnings.push(msg) },
+  });
+  const server = createAiNodeServer(config, { publicBff: bff, logger: { info() {}, error() {} }, fetchImpl: async () => new Response(JSON.stringify({ data: [{ id: "test-model" }] })) });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r, rej) => server.close((e) => (e ? rej(e) : r()))));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const origin = "https://snnai.cn";
+
+  const created = await fetch(`${baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  const sid = (await created.json()).sessionId;
+  const cookie = created.headers.get("set-cookie").split(";")[0];
+  const up = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files`, { method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "notes.md" }, body: "KEEP_MY_NOTE" });
+  const fid = (await up.json()).file.fileId;
+
+  const createdCorrupt = await fetch(`${baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  const sidCorrupt = (await createdCorrupt.json()).sessionId;
+  const cookieCorrupt = createdCorrupt.headers.get("set-cookie").split(";")[0];
+  await fetch(`${baseUrl}/api/agent/sessions/${sidCorrupt}/files`, { method: "POST", headers: { origin, cookie: cookieCorrupt, "content-type": "application/octet-stream", "x-snn-file-name": "corrupt-keep.md" }, body: "PRESERVE_CORRUPT" });
+  const corruptMeta = await metadataStore.get(sidCorrupt);
+
+  const createdExpired = await fetch(`${baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+  const sidExpired = (await createdExpired.json()).sessionId;
+  const expiredMeta = await metadataStore.get(sidExpired);
+
+  await writeFile(join(ownershipRoot, `${sidCorrupt}.json`), "{broken-ownership-json");
+  const expiredRec = await ownershipStore.get(sidExpired);
+  await writeFile(join(ownershipRoot, `${sidExpired}.json`), JSON.stringify({ ...expiredRec, lastAccessAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() }));
+
+  // Trigger sweep via maybeSweep while ownership file returns EBUSY, corrupt, and expired
+  blockedSessionId = sid;
+  await bff.maybeSweep({ force: true });
+  assert.ok(warnings.some((w) => w.includes("EBUSY")), "should emit diagnostic warning for transient EBUSY");
+  assert.ok(warnings.some((w) => w.includes("AGENT_OWNERSHIP_CORRUPT")), "should emit diagnostic warning for corrupt ownership");
+  blockedSessionId = null;
+
+  // 1. After unlock, EBUSY session notes and metadata are still intact and downloadable
+  const listAfter = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files`, { headers: { origin, cookie } });
+  assert.equal(listAfter.status, 200);
+  const dlAfter = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${fid}`, { headers: { origin, cookie } });
+  assert.equal(dlAfter.status, 200);
+  assert.equal(await dlAfter.text(), "KEEP_MY_NOTE");
+
+  // 2. Corrupt session fails closed on verify (404) yet retains its workspace & metadata for diagnosis
+  const corruptRes = await fetch(`${baseUrl}/api/agent/sessions/${sidCorrupt}/files`, { headers: { origin, cookie: cookieCorrupt } });
+  assert.equal(corruptRes.status, 404);
+  assert.ok((await metadataStore.get(sidCorrupt)).workspaceId === corruptMeta.workspaceId);
+  assert.ok((await ingestion.list(corruptMeta.workspaceId)).length === 1);
+
+  // 3. Confirmed expired session has metadata, ownership, and workspace removed
+  await assert.rejects(() => metadataStore.get(sidExpired), { code: "AGENT_SESSION_METADATA_NOT_FOUND" });
+  await assert.rejects(() => ownershipStore.get(sidExpired), { code: "AGENT_SESSION_NOT_FOUND" });
+  const { stat: fsStatCheck } = await import("node:fs/promises");
+  await assert.rejects(() => fsStatCheck(join(workspaceBase, expiredMeta.workspaceId)), { code: "ENOENT" });
+});
+
+test("public file download and previews stay self-consistent under concurrent saves while preserving 404 and 409", async () => {
+  const { buildTestDocx, docxDocumentXml } = await import("./helpers/document-fixtures.mjs");
+
+  await withPublic({}, async ({ baseUrl, ingestion }) => {
+    const origin = "https://snnai.cn";
+    const created = await fetch(`${baseUrl}/api/agent/sessions`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" });
+    const sid = (await created.json()).sessionId;
+    const cookie = created.headers.get("set-cookie").split(";")[0];
+
+    const up = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files`, {
+      method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "concurrent.md" }, body: "alpha-v1",
+    });
+    const uploaded = (await up.json()).file;
+
+    // Concurrent edit during download / preview via ingestion race hook
+    const origReadFile = ingestion.readFile.bind(ingestion);
+    let saveOnNextRead = true;
+    ingestion.readFile = async (args) => {
+      if (saveOnNextRead && args.fileId === uploaded.fileId) {
+        saveOnNextRead = false;
+        await ingestion.writeEditableText({
+          workspaceId: args.workspaceId,
+          virtualPath: "concurrent.md",
+          content: "alpha-v2-consistent",
+          expected: { kind: "replaceIfVersion", version: uploaded.sha256 },
+        });
+      }
+      return origReadFile(args);
+    };
+
+    const dl = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${uploaded.fileId}`, { headers: { origin, cookie } });
+    assert.equal(dl.status, 200);
+    assert.equal(await dl.text(), "alpha-v2-consistent");
+
+    // Text preview uses consistent post-read metadata (matching size/sha256/content)
+    const up2 = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files`, {
+      method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "preview-race.md" }, body: "v1-short",
+    });
+    const f2 = (await up2.json()).file;
+    saveOnNextRead = false;
+    ingestion.readFile = async (args) => {
+      if (args.fileId === f2.fileId) {
+        const res = await origReadFile(args);
+        if (res.file.sha256 === f2.sha256) {
+          await ingestion.writeEditableText({
+            workspaceId: args.workspaceId,
+            virtualPath: "preview-race.md",
+            content: "v2-much-longer-body",
+            expected: { kind: "replaceIfVersion", version: f2.sha256 },
+          });
+          return origReadFile(args);
+        }
+        return res;
+      }
+      return origReadFile(args);
+    };
+    const prevText = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${f2.fileId}/preview`, { headers: { origin, cookie } });
+    assert.equal(prevText.status, 200);
+    const prevJson = await prevText.json();
+    assert.equal(prevJson.content, "v2-much-longer-body");
+    assert.equal(prevJson.size, Buffer.byteLength("v2-much-longer-body", "utf8"));
+    assert.equal(prevJson.sha256, createHash("sha256").update("v2-much-longer-body").digest("hex"));
+
+    // Office DOCX preview stays self-consistent with updated bytes
+    const docxV1 = buildTestDocx(docxDocumentXml([{ text: "合同旧版内容" }]));
+    const docxV2 = buildTestDocx(docxDocumentXml([{ text: "合同新版一致内容" }]));
+    const upDocx = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files`, {
+      method: "POST", headers: { origin, cookie, "content-type": "application/octet-stream", "x-snn-file-name": "contract.docx" }, body: docxV1,
+    });
+    const docxFile = (await upDocx.json()).file;
+    let replaceDocxOnce = true;
+    ingestion.readFile = async (args) => {
+      if (replaceDocxOnce && args.fileId === docxFile.fileId) {
+        replaceDocxOnce = false;
+        await ingestion.replaceFileBytes({ workspaceId: args.workspaceId, fileId: docxFile.fileId, expectedVersion: docxFile.sha256, bytes: docxV2 });
+      }
+      return origReadFile(args);
+    };
+    const prevDocx = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${docxFile.fileId}/preview`, { headers: { origin, cookie } });
+    assert.equal(prevDocx.status, 200);
+    const prevDocxJson = await prevDocx.json();
+    assert.match(prevDocxJson.content, /合同新版一致内容/);
+    assert.equal(prevDocxJson.size, docxV2.length);
+    assert.equal(prevDocxJson.sha256, undefined);
+    ingestion.readFile = origReadFile;
+
+    // Stale optimistic concurrency edit returns 409
+    const staleEdit = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${uploaded.fileId}/content`, {
+      method: "PUT", headers: { origin, cookie, "content-type": "application/json" },
+      body: JSON.stringify({ content: "conflict", baseSha256: uploaded.sha256 }),
+    });
+    assert.equal(staleEdit.status, 409);
+
+    // Truly deleted file returns 404
+    const delRes = await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${uploaded.fileId}`, { method: "DELETE", headers: { origin, cookie } });
+    assert.equal(delRes.status, 204);
+    assert.equal((await fetch(`${baseUrl}/api/agent/sessions/${sid}/files/${uploaded.fileId}`, { headers: { origin, cookie } })).status, 404);
+  });
+});
+
+test("public agent catalog uses SNN AI user-facing names with zero Harness copy while keeping stable IDs", async () => {
+  await withPublic({}, async ({ baseUrl }) => {
+    const res = await fetch(`${baseUrl}/api/agent/catalog`, { headers: { origin: "https://snnai.cn" } });
+    assert.equal(res.status, 200);
+    const catalog = await res.json();
+    for (const preset of catalog.presets) {
+      assert.doesNotMatch(preset.name, /harness/i);
+      assert.doesNotMatch(preset.title, /harness/i);
+      assert.doesNotMatch(preset.badge, /harness/i);
+      assert.doesNotMatch(preset.summary, /harness/i);
+    }
+    for (const skill of catalog.skills) {
+      assert.doesNotMatch(skill.name, /harness/i);
+      assert.doesNotMatch(skill.description, /harness/i);
+    }
+    assert.ok(catalog.presets.some((p) => p.id === "snn-general" && p.defaultSkillId === "snn-general-assistant"));
+    assert.ok(catalog.presets.some((p) => p.id === "paper-research" && p.defaultSkillId === "snn-paper-research"));
+  });
 });

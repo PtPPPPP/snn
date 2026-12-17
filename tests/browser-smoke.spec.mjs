@@ -28,23 +28,25 @@ for (const [name, viewport] of viewports) {
     await expect(page.locator('#join a[href="/join/interview"]')).toBeVisible();
     await expect(page.locator('#learning-lab a[href="/ai"]')).toBeVisible();
     await expect(page.locator('#learning-lab a[href="/news"]')).toBeVisible();
-    for (const section of ["learning-lab", "projects", "activities", "join"]) {
+    for (const section of ["learning-lab", "activities", "join"]) {
       await expect(page.locator(`#${section}`)).toBeVisible();
       await expect(page.locator(`#${section} h2`).first()).toBeVisible();
     }
+    await expect(page.locator("#projects")).toHaveCount(0);
     await expect(page.locator('#join img')).toHaveAttribute("alt", /二维码/);
     await expect(page.locator("footer")).toBeVisible();
     if (viewport.width > 860) {
       await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
-      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "项目", exact: true })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "工作台", exact: true })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "项目", exact: true })).toHaveCount(0);
     }
-    const project = page.locator("#projects a").first();
-    const beforeHover = await project.evaluate((element) => {
+    const actionLink = page.locator("#learning-lab a").first();
+    const beforeHover = await actionLink.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       return { x: rect.x, y: rect.y + window.scrollY, width: rect.width, height: rect.height };
     });
-    await project.hover();
-    const afterHover = await project.evaluate((element) => {
+    await actionLink.hover();
+    const afterHover = await actionLink.evaluate((element) => {
       const rect = element.getBoundingClientRect();
       return { x: rect.x, y: rect.y + window.scrollY, width: rect.width, height: rect.height };
     });
@@ -170,14 +172,16 @@ test("homepage decision line hydrates without layout shift, solves classificatio
   await expect(page.getByText(/误判\s*0\s*\/\s*8/)).toBeVisible();
   await expect(page.getByText("8/8 全部分开")).toBeVisible();
 
-  // Light -> dark theme toggle and reload persistence
-  await page.getByRole("button", { name: "切换为黑夜模式" }).click();
+  // Follow system appearance (no manual theme switch button per Apple HIG)
+  await expect(page.getByRole("button", { name: "切换为黑夜模式" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "切换为浅色模式" })).toHaveCount(0);
+  await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: ".preview/frontend-smoke/homepage-dark-1280.png" });
 
   await page.reload({ waitUntil: "load" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "切换为浅色模式" }).click();
+  await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
   // Mobile layout check (390px and 320px)

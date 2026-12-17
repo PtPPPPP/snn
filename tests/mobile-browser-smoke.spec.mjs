@@ -322,3 +322,73 @@ for (const deviceScaleFactor of [1, 2, 3]) {
     await context.close();
   });
 }
+
+for (const [label, width, height] of [["320x568", 320, 568], ["360x780", 360, 780], ["375x667", 375, 667]]) {
+  test(`deep link to /play/rocket/train reveals active lab step without clipping at ${label}`, async ({ browser }) => {
+    const context = await browser.newContext(mobileContextOptions(width, height));
+    const page = await context.newPage();
+    await page.goto(`${BASE_URL}/play/rocket/train`, { waitUntil: "networkidle" });
+
+    const nav = page.locator('header[data-site-shell] nav[aria-label="学习实验导航"]');
+    const active = nav.locator('a[aria-current="page"]');
+    await expect(active).toHaveText(/04 怎样学习/);
+
+    const geometry = await page.evaluate(() => {
+      const activeEl = document.querySelector('header[data-site-shell] nav[aria-label="学习实验导航"] a[aria-current="page"]');
+      const bar = activeEl?.closest('[class*="labBar"]');
+      if (!activeEl || !bar) return null;
+      const barRect = bar.getBoundingClientRect();
+      const activeRect = activeEl.getBoundingClientRect();
+      return {
+        barLeft: barRect.left,
+        barRight: barRect.right,
+        barWidth: barRect.width,
+        scrollLeft: bar.scrollLeft,
+        scrollWidth: bar.scrollWidth,
+        clientWidth: bar.clientWidth,
+        activeLeft: activeRect.left,
+        activeRight: activeRect.right,
+        activeHeight: activeRect.height,
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+
+    expect(geometry).not.toBeNull();
+    expect(geometry.docOverflow).toBe(false);
+    expect(geometry.activeHeight).toBeGreaterThanOrEqual(44);
+    expect(geometry.activeLeft).toBeGreaterThanOrEqual(geometry.barLeft - 1);
+    expect(geometry.activeRight).toBeLessThanOrEqual(geometry.barRight + 1);
+
+    // Keyboard focus and manual horizontal scroll remain preserved
+    await active.focus();
+    await expect(active).toBeFocused();
+    await page.evaluate(() => {
+      const bar = document.querySelector('header[data-site-shell] [class*="labBar"]');
+      if (bar) bar.scrollLeft = 0;
+    });
+    const scrolledBack = await page.evaluate(() => {
+      const bar = document.querySelector('header[data-site-shell] [class*="labBar"]');
+      return bar ? bar.scrollLeft : -1;
+    });
+    expect(scrolledBack).toBe(0);
+
+    // Route transitions also reveal the newly active step without clipping
+    await page.locator('header[data-site-shell] nav[aria-label="学习实验导航"] a[href="/learn/neural-networks"]').click();
+    await page.waitForURL("**/learn/neural-networks");
+    await expect(nav.locator('a[aria-current="page"]')).toHaveText(/01 神经网络基础/);
+    await page.goto(`${BASE_URL}/play/rocket/explain`, { waitUntil: "networkidle" });
+    await expect(nav.locator('a[aria-current="page"]')).toHaveText(/03 怎样推理/);
+    const afterRouteRect = await page.evaluate(() => {
+      const activeEl = document.querySelector('header[data-site-shell] nav[aria-label="学习实验导航"] a[aria-current="page"]');
+      const bar = activeEl?.closest('[class*="labBar"]');
+      if (!activeEl || !bar) return null;
+      const barRect = bar.getBoundingClientRect();
+      const activeRect = activeEl.getBoundingClientRect();
+      return { barLeft: barRect.left, barRight: barRect.right, activeLeft: activeRect.left, activeRight: activeRect.right };
+    });
+    expect(afterRouteRect.activeLeft).toBeGreaterThanOrEqual(afterRouteRect.barLeft - 1);
+    expect(afterRouteRect.activeRight).toBeLessThanOrEqual(afterRouteRect.barRight + 1);
+
+    await context.close();
+  });
+}

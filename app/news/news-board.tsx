@@ -166,7 +166,7 @@ export default function NewsBoard() {
 
         <header className={s.header}>
           <div className={s.headerCopy}>
-            <p className={s.kicker}>04 / TECH BRIEFING</p>
+            <p className={s.kicker}>精选订阅</p>
             <h1>科技资讯</h1>
             <p className={s.lead}>
               从 Elsewhere 公开中文订阅中按主题轻量筛选，过滤融资通稿、机构活动与播客，按发布时间倒序展示近期值得读的技术与产品报道。
@@ -294,8 +294,7 @@ export default function NewsBoard() {
 
         {state.kind === 'ready' && filteredItems.length > 0 && (
           <section className={s.list} aria-label="科技资讯列表">
-            {filteredItems.map((item, index) => {
-              const order = String(index + 1).padStart(2, '0');
+            {filteredItems.map((item) => {
               return (
                 <article className={s.item} key={item.id}>
                   <a
@@ -304,7 +303,6 @@ export default function NewsBoard() {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    <span className={s.itemIndex}>{order}</span>
                     <div className={s.itemBody}>
                       <div className={s.itemMetaTop}>
                         <span className={s.itemAuthor}>{item.author}</span>
@@ -333,7 +331,7 @@ export default function NewsBoard() {
 
         <footer className={s.footer}>
           <strong>SNN</strong>
-          <span>TECH BRIEFING / ELSEWHERE RSS</span>
+          <span>科技资讯 · 来自 Elsewhere 公开订阅</span>
           <IntentLink href="/">首页</IntentLink>
           <IntentLink href="/ai">SNN AI</IntentLink>
           <a href="#top">回到顶部 ↑</a>

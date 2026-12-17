@@ -72,7 +72,7 @@ if (config.agent.enabled) {
     runtimeState: () => runtimeRegistry?.get(workspace.id)?.state ?? "STOPPED",
     resolveTools: () => capabilityResolver.resolve({ workspace, skillId: "workspace-editor" }).allowedToolIds,
   });
-  ingestionService = new FileIngestionService({ workspaceManager, maxUploadBytes: FILE_LIMITS.uploadMaxBytes, maxTotalBytes: FILE_LIMITS.workspaceQuotaBytes });
+  ingestionService = new FileIngestionService({ workspaceManager, maxUploadBytes: FILE_LIMITS.uploadMaxBytes, maxTotalBytes: config.agent.workspaceQuotaBytes });
   metadataStore = new SessionMetadataStore(config.agent.sessionMetadataRoot);
   controller = new AgentSessionController({
     manager: defaultWorkspaceManager,

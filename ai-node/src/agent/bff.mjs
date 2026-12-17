@@ -234,27 +234,59 @@ export function equalHashes(a, b) {
 /** Server-owned browser ownership bindings with a write-through in-memory index. */
 export class PublicAgentOwnershipStore {
   #cache = new Map();
+  #issues = new Map();
   #seeded = false;
+  #io;
+  #onDiagnostic;
 
-  constructor(root) {
+  constructor(root, { io = {}, onDiagnostic } = {}) {
     if (typeof root !== "string" || root.length === 0) throw new TypeError("ownership root is required");
     this.root = root;
+    this.#io = { link, mkdir, readdir, readFile, rename, rm, writeFile, ...io };
+    this.#onDiagnostic = typeof onDiagnostic === "function" ? onDiagnostic : null;
+  }
+
+  listIssues() {
+    return Object.freeze([...this.#issues.values()]);
+  }
+
+  #recordIssue(sessionId, kind, code, observedAt = Date.now()) {
+    const issue = Object.freeze({ sessionId, kind, code, observedAt });
+    this.#issues.set(sessionId, issue);
+    try { this.#onDiagnostic?.(issue); } catch {}
+    return issue;
   }
 
   async #ensureSeeded() {
     if (this.#seeded) return;
+    let hadTransientError = false;
     try {
-      const files = await readdir(this.root);
+      const files = await this.#io.readdir(this.root);
       for (const file of files) {
         if (!file.endsWith(".json")) continue;
         const sessionId = file.replace(/\.json$/, "");
         if (!SESSION_ID_RE.test(sessionId) || this.#cache.has(sessionId)) continue;
+        let text;
         try {
-          const text = await readFile(join(this.root, file), "utf8");
-          this.#cache.set(sessionId, normalizeOwnership(JSON.parse(text)));
-        } catch {}
+          text = await this.#io.readFile(join(this.root, file), "utf8");
+        } catch (error) {
+          if (error?.code === "ENOENT") {
+            this.#issues.delete(sessionId);
+            continue;
+          }
+          hadTransientError = true;
+          this.#recordIssue(sessionId, "transient_read_error", typeof error?.code === "string" ? error.code : "READ_ERROR");
+          continue;
+        }
+        try {
+          const rec = normalizeOwnership(JSON.parse(text));
+          this.#cache.set(rec.sessionId, rec);
+          this.#issues.delete(rec.sessionId);
+        } catch (error) {
+          this.#recordIssue(sessionId, "corrupt_record", typeof error?.code === "string" ? error.code : "AGENT_OWNERSHIP_CORRUPT");
+        }
       }
-      this.#seeded = true;
+      if (!hadTransientError) this.#seeded = true;
     } catch (error) {
       if (error?.code === "ENOENT") {
         this.#seeded = true;
@@ -274,42 +306,49 @@ export class PublicAgentOwnershipStore {
       createdAt: new Date().toISOString(),
       lastAccessAt: new Date().toISOString(),
     });
-    await mkdir(this.root, { recursive: true });
+    await this.#io.mkdir(this.root, { recursive: true });
     const target = this.#path(sessionId);
     const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
     try {
-      await writeFile(tmp, JSON.stringify(record), { encoding: "utf8", flag: "wx" });
+      await this.#io.writeFile(tmp, JSON.stringify(record), { encoding: "utf8", flag: "wx" });
       try {
-        await link(tmp, target);
+        await this.#io.link(tmp, target);
       } catch (error) {
-        await rm(tmp, { force: true }).catch(() => {});
+        await this.#io.rm(tmp, { force: true }).catch(() => {});
         if (error?.code === "EEXIST") throw Object.assign(new Error("Ownership already exists"), { code: "AGENT_OWNERSHIP_EXISTS" });
         throw error;
       }
-      await rm(tmp, { force: true });
+      await this.#io.rm(tmp, { force: true });
     } catch (error) {
-      await rm(tmp, { force: true }).catch(() => {});
+      await this.#io.rm(tmp, { force: true }).catch(() => {});
       throw error;
     }
     this.#cache.set(sessionId, record);
+    this.#issues.delete(sessionId);
     return record;
   }
 
   async get(sessionId) {
     assertOwnershipSessionId(sessionId);
     let text;
-    try { text = await readFile(this.#path(sessionId), "utf8"); }
+    try { text = await this.#io.readFile(this.#path(sessionId), "utf8"); }
     catch (error) {
-      this.#cache.delete(sessionId);
-      if (error?.code === "ENOENT") throw Object.assign(new Error("Ownership not found"), { code: "AGENT_SESSION_NOT_FOUND" });
+      if (error?.code === "ENOENT") {
+        this.#cache.delete(sessionId);
+        this.#issues.delete(sessionId);
+        throw Object.assign(new Error("Ownership not found"), { code: "AGENT_SESSION_NOT_FOUND" });
+      }
+      this.#recordIssue(sessionId, "transient_read_error", typeof error?.code === "string" ? error.code : "READ_ERROR");
       throw error;
     }
     try {
       const record = normalizeOwnership(JSON.parse(text));
       this.#cache.set(sessionId, record);
+      this.#issues.delete(sessionId);
       return record;
     } catch (error) {
       this.#cache.delete(sessionId);
+      this.#recordIssue(sessionId, "corrupt_record", typeof error?.code === "string" ? error.code : "AGENT_OWNERSHIP_CORRUPT");
       if (error?.code?.startsWith("AGENT_")) throw error;
       throw invalidOwnership();
     }
@@ -348,18 +387,20 @@ export class PublicAgentOwnershipStore {
     const target = this.#path(sessionId);
     const tmp = `${target}.${process.pid}.${Date.now()}.touch.tmp`;
     try {
-      await writeFile(tmp, JSON.stringify(updated), { encoding: "utf8" });
-      await rename(tmp, target);
+      await this.#io.writeFile(tmp, JSON.stringify(updated), { encoding: "utf8" });
+      await this.#io.rename(tmp, target);
       this.#cache.set(sessionId, updated);
+      this.#issues.delete(sessionId);
     } catch {
-      await rm(tmp, { force: true }).catch(() => {});
+      await this.#io.rm(tmp, { force: true }).catch(() => {});
     }
   }
 
   async delete(sessionId) {
     assertOwnershipSessionId(sessionId);
     this.#cache.delete(sessionId);
-    await rm(this.#path(sessionId), { force: true });
+    this.#issues.delete(sessionId);
+    await this.#io.rm(this.#path(sessionId), { force: true });
   }
 
   async countAll() {
@@ -395,23 +436,45 @@ export class PublicAgentOwnershipStore {
   async sweepExpired(nowMs, ttlMs) {
     const expired = [];
     try {
-      const files = await readdir(this.root);
+      const files = await this.#io.readdir(this.root);
       for (const file of files) {
         if (!file.endsWith(".json")) continue;
         const full = join(this.root, file);
         const sessionId = file.replace(/\.json$/, "");
+        if (!SESSION_ID_RE.test(sessionId)) continue;
+        let text;
         try {
-          const text = await readFile(full, "utf8");
-          const rec = normalizeOwnership(JSON.parse(text));
-          this.#cache.set(rec.sessionId, rec);
-          const last = Date.parse(rec.lastAccessAt);
-          if (!Number.isFinite(last) || (Number.isFinite(ttlMs) && ttlMs > 0 && nowMs - last > ttlMs)) {
-            expired.push(rec.sessionId);
-            this.#cache.delete(rec.sessionId);
+          text = await this.#io.readFile(full, "utf8");
+        } catch (error) {
+          if (error?.code === "ENOENT") {
+            this.#cache.delete(sessionId);
+            this.#issues.delete(sessionId);
+            continue;
           }
-        } catch {
+          // Preserve session files on transient I/O errors (e.g. EBUSY); later sweeps can recover.
+          this.#recordIssue(sessionId, "transient_read_error", typeof error?.code === "string" ? error.code : "READ_ERROR", nowMs);
+          continue;
+        }
+        let rec;
+        let last;
+        try {
+          rec = normalizeOwnership(JSON.parse(text));
+          if (rec.sessionId !== sessionId) throw invalidOwnership();
+          last = Date.parse(rec.lastAccessAt);
+          if (!Number.isFinite(last)) throw invalidOwnership();
+        } catch (error) {
+          // Never auto-delete unconfirmed/corrupt records: fail closed in cache & preserve on-disk diagnostics.
           this.#cache.delete(sessionId);
-          if (SESSION_ID_RE.test(sessionId)) expired.push(sessionId);
+          this.#recordIssue(sessionId, "corrupt_record", typeof error?.code === "string" ? error.code : "AGENT_OWNERSHIP_CORRUPT", nowMs);
+          continue;
+        }
+        if (Number.isFinite(ttlMs) && ttlMs > 0 && nowMs - last > ttlMs) {
+          this.#issues.delete(rec.sessionId);
+          expired.push(rec.sessionId);
+          this.#cache.delete(rec.sessionId);
+        } else {
+          this.#issues.delete(rec.sessionId);
+          this.#cache.set(rec.sessionId, rec);
         }
       }
     } catch (error) {
@@ -470,14 +533,18 @@ export function createPublicAgentBff({
   let lastSweepMs = 0;
   const SWEEP_INTERVAL_MS = 60_000;
 
-  async function maybeSweep() {
+  async function maybeSweep({ force = false } = {}) {
     const now = Date.now();
-    if (now - lastSweepMs < SWEEP_INTERVAL_MS) return;
+    if (!force && now - lastSweepMs < SWEEP_INTERVAL_MS) return;
     lastSweepMs = now;
     try {
       const expired = await ownershipStore.sweepExpired(now, ttlMs);
       for (const sessionId of expired) {
         try { await cleanupSession(sessionId, { silent: true }); } catch {}
+      }
+      const issues = typeof ownershipStore.listIssues === "function" ? ownershipStore.listIssues() : [];
+      if (issues.length > 0) {
+        logger.warn?.(JSON.stringify({ component: "public-agent-bff", event: "ownership_sweep_issues", issues }));
       }
     } catch {}
     try { await chunkedUploads?.sweepExpired(now); } catch {}
@@ -529,6 +596,7 @@ export function createPublicAgentBff({
     if (["AGENT_FILE_INVALID", "AGENT_FILE_REQUIRED", "AGENT_FILE_CONFLICT", "AGENT_ATTACHMENT_UNSUPPORTED", "AGENT_CHUNK_INVALID", "AGENT_SKILL_NOT_FOUND"].includes(code)) return 400;
     if (["AGENT_FILE_TOO_LARGE", "AGENT_WORKSPACE_QUOTA_EXCEEDED", "REQUEST_TOO_LARGE", "AGENT_PREVIEW_TOO_LARGE", "AGENT_CHUNK_TOO_LARGE"].includes(code)) return 413;
     if (code === "AGENT_UPLOAD_LIMIT") return 429;
+    if (code === "AGENT_FILE_BUSY") return 503;
     if (code === "AGENT_PREVIEW_UNSUPPORTED") return 415;
     if (code === "AGENT_RUNTIME_INCOMPATIBLE") return 503;
     if (typeof code === "string" && code.startsWith("AGENT_PUBLIC_")) return 429;
@@ -894,10 +962,17 @@ export function createPublicAgentBff({
             const files = await ingestionService.list(workspace.id);
             const file = files.find((item) => item.fileId === subId);
             if (!file) throw Object.assign(new Error("File was not found"), { status: 404, code: "AGENT_FILE_NOT_FOUND" });
-            const extension = /\.([a-z0-9]+)$/i.exec(file.originalName)?.[1]?.toLowerCase();
-            if (DOCUMENT_PREVIEW_EXTENSIONS.has(extension)) {
+            const initialExtension = /\.([a-z0-9]+)$/i.exec(file.originalName)?.[1]?.toLowerCase();
+            if (DOCUMENT_PREVIEW_EXTENSIONS.has(initialExtension)) {
               if (file.size > DEFAULT_DOCUMENT_LIMITS.maxDocumentBytes) throw Object.assign(new Error("File is too large to preview"), { status: 413, code: "AGENT_PREVIEW_TOO_LARGE" });
-              const { file: current, bytes } = await ingestionService.readFile({ workspaceId: workspace.id, fileId: subId });
+            } else {
+              if (!isPreviewableFile(file)) throw Object.assign(new Error("This file type cannot be previewed"), { status: 415, code: "AGENT_PREVIEW_UNSUPPORTED" });
+              if (file.size > MAX_PREVIEW_BYTES) throw Object.assign(new Error("File is too large to preview"), { status: 413, code: "AGENT_PREVIEW_TOO_LARGE" });
+            }
+            const { file: current, bytes } = await ingestionService.readFile({ workspaceId: workspace.id, fileId: subId });
+            const extension = /\.([a-z0-9]+)$/i.exec(current.originalName)?.[1]?.toLowerCase();
+            if (DOCUMENT_PREVIEW_EXTENSIONS.has(extension)) {
+              if (current.size > DEFAULT_DOCUMENT_LIMITS.maxDocumentBytes) throw Object.assign(new Error("File is too large to preview"), { status: 413, code: "AGENT_PREVIEW_TOO_LARGE" });
               let parsed;
               try { parsed = await documentParsers.get(extension).parse(bytes, DEFAULT_DOCUMENT_LIMITS); }
               catch { throw Object.assign(new Error("Document cannot be previewed"), { status: 415, code: "AGENT_PREVIEW_UNSUPPORTED" }); }
@@ -905,13 +980,12 @@ export function createPublicAgentBff({
               sendJson(response, 200, { fileId: current.fileId, name: current.originalName, mime: current.contentType, size: current.size, truncated: parsed.truncated || text.length > 120_000, content: text.slice(0, 120_000), format: "extracted-text" }, originInfo);
               return true;
             }
-            if (!isPreviewableFile(file)) throw Object.assign(new Error("This file type cannot be previewed"), { status: 415, code: "AGENT_PREVIEW_UNSUPPORTED" });
-            if (file.size > MAX_PREVIEW_BYTES) throw Object.assign(new Error("File is too large to preview"), { status: 413, code: "AGENT_PREVIEW_TOO_LARGE" });
-            const { bytes } = await ingestionService.readFile({ workspaceId: workspace.id, fileId: subId });
+            if (!isPreviewableFile(current)) throw Object.assign(new Error("This file type cannot be previewed"), { status: 415, code: "AGENT_PREVIEW_UNSUPPORTED" });
+            if (current.size > MAX_PREVIEW_BYTES) throw Object.assign(new Error("File is too large to preview"), { status: 413, code: "AGENT_PREVIEW_TOO_LARGE" });
             let content;
             try { content = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
             catch { throw Object.assign(new Error("This file type cannot be previewed"), { status: 415, code: "AGENT_PREVIEW_UNSUPPORTED" }); }
-            sendJson(response, 200, { fileId: file.fileId, name: file.originalName, mime: file.contentType, size: file.size, truncated: false, content, sha256: file.sha256 }, originInfo);
+            sendJson(response, 200, { fileId: current.fileId, name: current.originalName, mime: current.contentType, size: current.size, truncated: false, content, sha256: current.sha256 }, originInfo);
           } catch (e) { sendError(response, e, originInfo, path); }
           return true;
         }

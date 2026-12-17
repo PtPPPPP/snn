@@ -21,6 +21,7 @@ const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
 const DEFAULT_STALE_LOCK_MS = 30_000;
 const DEFAULT_LEGACY_LOCK_GRACE_MS = 500;
 const DEFAULT_LOCK_RETRY_MS = 10;
+const LIVE_LOCK_TOKENS = new Set();
 
 /** Server-owned workspace identities and canonical read-only filesystem boundary. */
 export class WorkspaceManager {
@@ -101,6 +102,9 @@ export class FileIngestionService {
     staleLockMs = DEFAULT_STALE_LOCK_MS,
     legacyLockGraceMs = DEFAULT_LEGACY_LOCK_GRACE_MS,
     lockRetryMs = DEFAULT_LOCK_RETRY_MS,
+    lockRenewMs,
+    now = Date.now,
+    isPidAlive = isProcessAlive,
     io = {},
   }) {
     this.workspaceManager = workspaceManager;
@@ -111,6 +115,9 @@ export class FileIngestionService {
     this.staleLockMs = staleLockMs;
     this.legacyLockGraceMs = legacyLockGraceMs;
     this.lockRetryMs = lockRetryMs;
+    this.lockRenewMs = lockRenewMs ?? Math.max(10, Math.min(5_000, Math.floor(staleLockMs / 3)));
+    this.now = now;
+    this.isPidAlive = isPidAlive;
     this.io = { mkdir, writeFile, rename, rm, readFile, stat, readdir, ...io };
   }
 
@@ -118,7 +125,7 @@ export class FileIngestionService {
     const workspace = this.workspaceManager.resolve(workspaceId);
     const safeName = normalizeOriginalName(originalName);
     const bytes = await readBounded(body, this.maxUploadBytes);
-    return this.#withWorkspaceLock(workspace, async () => {
+    return this.#withWorkspaceLock(workspace, async (lockCtx) => {
       const manifest = await this.#load(workspace);
       if (manifest.files.length >= this.maxFiles || totalBytes(manifest.files) + bytes.length > this.maxTotalBytes) {
         throw code("AGENT_WORKSPACE_QUOTA_EXCEEDED", "Workspace quota exceeded");
@@ -140,12 +147,12 @@ export class FileIngestionService {
         contentType: normalizeType(contentType),
         kind,
         sha256: createHash("sha256").update(bytes).digest("hex"),
-        updatedAt: Date.now(),
+        updatedAt: this.now(),
       });
       try {
         await this.io.writeFile(stage, bytes, { flag: "wx" });
         await this.io.rename(stage, target);
-        await this.#save(workspace, { schemaVersion: VERSION, files: [...manifest.files, file] });
+        await this.#save(workspace, { schemaVersion: VERSION, files: [...manifest.files, file] }, { ...lockCtx, expectedFingerprint: manifest.fingerprint });
       } catch (error) {
         await this.io.rm(stage, { force: true }).catch(() => {});
         await this.io.rm(target, { force: true }).catch(() => {});
@@ -163,11 +170,11 @@ export class FileIngestionService {
   async readFile({ workspaceId, fileId }) {
     if (!FILE_ID.test(fileId)) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
     const workspace = this.workspaceManager.resolve(workspaceId);
-    const manifest = await this.#load(workspace);
-    const file = manifest.files.find((item) => item.fileId === fileId);
-    if (!file) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
-    const bytes = await this.#readValidatedBytes(workspace, file);
-    return { file: publicFile(file), bytes };
+    return this.#readConsistent(
+      workspace,
+      (manifest) => manifest.files.find((item) => item.fileId === fileId),
+      async (file) => ({ file: publicFile(file), bytes: await this.#readValidatedBytes(workspace, file) }),
+    );
   }
 
   async replaceFileBytes({ workspaceId, fileId, expectedVersion, bytes }) {
@@ -177,7 +184,7 @@ export class FileIngestionService {
     const replacement = Buffer.from(bytes);
     if (replacement.length === 0 || replacement.length > this.maxUploadBytes) throw code("AGENT_FILE_TOO_LARGE", "File exceeds upload limit");
     const workspace = this.workspaceManager.resolve(workspaceId);
-    return this.#withWorkspaceLock(workspace, async () => {
+    return this.#withWorkspaceLock(workspace, async (lockCtx) => {
       const manifest = await this.#load(workspace);
       const current = manifest.files.find((item) => item.fileId === fileId);
       if (!current) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
@@ -196,12 +203,16 @@ export class FileIngestionService {
         size: replacement.length,
         kind: "opaque",
         sha256: createHash("sha256").update(replacement).digest("hex"),
-        updatedAt: Date.now(),
+        updatedAt: this.now(),
       });
       try {
         await this.io.writeFile(stage, replacement, { flag: "wx" });
         await this.io.rename(stage, target);
-        await this.#save(workspace, { schemaVersion: VERSION, files: manifest.files.map((item) => item.fileId === fileId ? next : item) });
+        await this.#save(
+          workspace,
+          { schemaVersion: VERSION, files: manifest.files.map((item) => item.fileId === fileId ? next : item) },
+          { ...lockCtx, expectedFingerprint: manifest.fingerprint },
+        );
       } catch (error) {
         await this.io.rm(stage, { force: true }).catch(() => {});
         await this.io.rm(target, { force: true }).catch(() => {});
@@ -220,10 +231,13 @@ export class FileIngestionService {
   }
 
   async readEditableText({ workspaceId, virtualPath }) {
-    const resolved = await this.resolveVirtualPath({ workspaceId, virtualPath });
-    if (!resolved.file) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
-    const content = await this.#readEditableContent(resolved.workspace, resolved.file);
-    return { ...resolved, content, version: resolved.file.sha256 };
+    const workspace = this.workspaceManager.resolve(workspaceId);
+    const path = validateVirtualPath(virtualPath);
+    return this.#readConsistent(
+      workspace,
+      (manifest) => manifest.files.find((item) => item.virtualPath === path),
+      async (file) => ({ workspace, virtualPath: path, file, content: await this.#readEditableContent(workspace, file), version: file.sha256 }),
+    );
   }
 
   async writeEditableText({ workspaceId, virtualPath, content, expected }) {
@@ -232,7 +246,7 @@ export class FileIngestionService {
     if (bytes.length > this.maxUploadBytes) throw code("AGENT_FILE_TOO_LARGE", "File exceeds editable size limit");
     const workspace = this.workspaceManager.resolve(workspaceId);
     const normalizedPath = validateVirtualPath(virtualPath);
-    return this.#withWorkspaceLock(workspace, async () => {
+    return this.#withWorkspaceLock(workspace, async (lockCtx) => {
       const manifest = await this.#load(workspace);
       const current = manifest.files.find((item) => item.virtualPath === normalizedPath);
       if (current?.kind !== undefined && !isEditableTextFile(current)) throw code("AGENT_FILE_NOT_EDITABLE", "File is not editable");
@@ -259,14 +273,18 @@ export class FileIngestionService {
         contentType: current?.contentType ?? "text/plain",
         kind: "text",
         sha256: createHash("sha256").update(bytes).digest("hex"),
-        updatedAt: Date.now(),
+        updatedAt: this.now(),
       });
       const stage = join(workspace.root, `.${fileId}.${randomUUID()}.stage`);
       const target = join(workspace.root, storedName);
       try {
         await this.io.writeFile(stage, bytes, { flag: "wx" });
         await this.io.rename(stage, target);
-        await this.#save(workspace, { schemaVersion: VERSION, files: [...manifest.files.filter((item) => item.fileId !== fileId), next] });
+        await this.#save(
+          workspace,
+          { schemaVersion: VERSION, files: [...manifest.files.filter((item) => item.fileId !== fileId), next] },
+          { ...lockCtx, expectedFingerprint: manifest.fingerprint },
+        );
       } catch (error) {
         await this.io.rm(stage, { force: true }).catch(() => {});
         await this.io.rm(target, { force: true }).catch(() => {});
@@ -280,16 +298,36 @@ export class FileIngestionService {
   async remove({ workspaceId, fileId }) {
     if (!FILE_ID.test(fileId)) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
     const workspace = this.workspaceManager.resolve(workspaceId);
-    return this.#withWorkspaceLock(workspace, async () => {
+    return this.#withWorkspaceLock(workspace, async (lockCtx) => {
       const manifest = await this.#load(workspace);
       const file = manifest.files.find((item) => item.fileId === fileId);
       if (!file) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
       await this.#save(workspace, {
         schemaVersion: VERSION,
         files: manifest.files.filter((item) => item.fileId !== fileId),
-      });
+      }, { ...lockCtx, expectedFingerprint: manifest.fingerprint });
       await this.io.rm(join(workspace.root, file.storedName), { force: true }).catch(() => {});
     });
+  }
+
+  async #readConsistent(workspace, findEntry, readEntry) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const manifest = await this.#load(workspace);
+      const entry = findEntry(manifest);
+      if (!entry) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
+      try {
+        return await readEntry(entry);
+      } catch (error) {
+        if (error?.code === "ENOENT" && attempt < 3) {
+          const latestManifest = await this.#load(workspace);
+          const latest = findEntry(latestManifest);
+          if (!latest) throw code("AGENT_FILE_NOT_FOUND", "File was not found");
+          if (latest.storedName !== entry.storedName || latest.sha256 !== entry.sha256) continue;
+        }
+        throw error;
+      }
+    }
+    throw code("AGENT_FILE_NOT_FOUND", "File was not found");
   }
 
   async #readValidatedBytes(workspace, file) {
@@ -313,11 +351,23 @@ export class FileIngestionService {
 
   async #load(workspace) {
     try {
-      return normalize(JSON.parse(await this.io.readFile(join(workspace.root, MANIFEST), "utf8")));
+      const raw = await this.io.readFile(join(workspace.root, MANIFEST), "utf8");
+      const fingerprint = createHash("sha256").update(raw, "utf8").digest("hex");
+      return { ...normalize(JSON.parse(raw)), fingerprint };
     } catch (error) {
-      if (error?.code === "ENOENT") return { schemaVersion: VERSION, files: [] };
+      if (error?.code === "ENOENT") return { schemaVersion: VERSION, files: [], fingerprint: null };
       if (error?.code?.startsWith("AGENT_")) throw error;
       throw code("AGENT_FILE_MANIFEST_INVALID", "Workspace file inventory is invalid");
+    }
+  }
+
+  async #readManifestFingerprint(workspace) {
+    try {
+      const raw = await this.io.readFile(join(workspace.root, MANIFEST), "utf8");
+      return createHash("sha256").update(raw, "utf8").digest("hex");
+    } catch (error) {
+      if (error?.code === "ENOENT") return null;
+      throw error;
     }
   }
 
@@ -325,13 +375,14 @@ export class FileIngestionService {
     const lock = join(workspace.root, LOCK_NAME);
     const ownerFile = join(lock, LOCK_OWNER);
     const token = randomUUID();
-    const deadline = Date.now() + this.lockTimeoutMs;
+    const deadline = this.now() + this.lockTimeoutMs;
 
     for (;;) {
       try {
         await this.io.mkdir(lock);
         try {
-          await this.io.writeFile(ownerFile, JSON.stringify({ token, pid: process.pid, createdAt: Date.now() }), { flag: "wx" });
+          const startedAt = this.now();
+          await this.io.writeFile(ownerFile, JSON.stringify({ token, pid: process.pid, createdAt: startedAt, heartbeatAt: startedAt }), { flag: "wx" });
         } catch (error) {
           await this.io.rm(lock, { recursive: true, force: true }).catch(() => {});
           throw error;
@@ -341,25 +392,55 @@ export class FileIngestionService {
         if (error?.code !== "EEXIST") throw error;
         const reclaimed = await this.#tryReclaimStaleLock(workspace, lock, ownerFile);
         if (reclaimed) continue;
-        if (Date.now() >= deadline) throw code("AGENT_FILE_BUSY", "Workspace is busy");
+        if (this.now() >= deadline) throw code("AGENT_FILE_BUSY", "Workspace is busy");
         const jitter = Math.floor(Math.random() * Math.max(1, Math.floor(this.lockRetryMs / 2)));
         await delay(this.lockRetryMs + jitter);
       }
     }
 
+    LIVE_LOCK_TOKENS.add(token);
+    let released = false;
+    let renewTask = Promise.resolve();
+    const renewLease = () => {
+      if (released) return;
+      renewTask = renewTask.then(async () => {
+        if (released) return;
+        const current = await this.#readLockOwner(ownerFile);
+        if (!current || current.token !== token) return;
+        const tmp = join(lock, `${LOCK_OWNER}.${randomUUID()}.tmp`);
+        try {
+          await this.io.writeFile(tmp, JSON.stringify({ token, pid: process.pid, createdAt: current.createdAt ?? this.now(), heartbeatAt: this.now() }), { flag: "wx" });
+          if (released) {
+            await this.io.rm(tmp, { force: true }).catch(() => {});
+            return;
+          }
+          await this.io.rename(tmp, ownerFile);
+        } catch {
+          await this.io.rm(tmp, { force: true }).catch(() => {});
+        }
+      }).catch(() => {});
+    };
+    const renewTimer = this.lockRenewMs > 0 ? setInterval(renewLease, this.lockRenewMs) : null;
+    renewTimer?.unref?.();
+
     let result;
     let operationError;
     let failed = false;
     try {
-      result = await operation();
+      result = await operation({ lock, ownerFile, token });
     } catch (error) {
       failed = true;
       operationError = error;
     }
 
+    released = true;
+    if (renewTimer) clearInterval(renewTimer);
+    await renewTask.catch(() => {});
+    LIVE_LOCK_TOKENS.delete(token);
+
     try {
       const currentOwner = await this.#readLockOwner(ownerFile);
-      if (currentOwner === null || currentOwner.token === token) {
+      if (currentOwner !== null && currentOwner.token === token) {
         await this.io.rm(lock, { recursive: true, force: true });
       }
     } catch (releaseError) {
@@ -392,7 +473,7 @@ export class FileIngestionService {
     if (!lockStats.isDirectory()) return false;
 
     const owner = await this.#readLockOwner(ownerFile);
-    const now = Date.now();
+    const now = this.now();
     let stale = false;
     if (owner === null) {
       const entries = await this.io.readdir(lock).catch(() => []);
@@ -401,10 +482,15 @@ export class FileIngestionService {
       }
     } else if (owner.malformed) {
       stale = now - lockStats.mtimeMs >= this.legacyLockGraceMs;
+    } else if (LIVE_LOCK_TOKENS.has(owner.token)) {
+      return false;
+    } else if (Number.isInteger(owner.pid) && owner.pid > 0) {
+      // Only crash-reclaim a PID-backed lock when that holder process has genuinely exited.
+      if (owner.pid === process.pid || this.isPidAlive(owner.pid)) return false;
+      stale = true;
     } else {
-      const deadOwner = Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid !== process.pid && !isProcessAlive(owner.pid);
-      const expired = typeof owner.createdAt === "number" && now - owner.createdAt >= this.staleLockMs;
-      stale = deadOwner || expired;
+      const lastBeat = typeof owner.heartbeatAt === "number" ? owner.heartbeatAt : owner.createdAt;
+      stale = typeof lastBeat === "number" && now - lastBeat >= this.staleLockMs;
     }
 
     if (!stale) return false;
@@ -418,10 +504,20 @@ export class FileIngestionService {
     return true;
   }
 
-  async #save(workspace, manifest) {
+  async #save(workspace, manifest, lockCtx) {
     const temp = join(workspace.root, `${MANIFEST}.${process.pid}.${randomUUID()}.tmp`);
     try {
       await this.io.writeFile(temp, JSON.stringify(manifest), { flag: "wx" });
+      if (lockCtx) {
+        const currentOwner = await this.#readLockOwner(lockCtx.ownerFile);
+        if (!currentOwner || currentOwner.token !== lockCtx.token) {
+          throw code("AGENT_FILE_BUSY", "Workspace lock ownership was lost before commit");
+        }
+        const currentFingerprint = await this.#readManifestFingerprint(workspace);
+        if (currentFingerprint !== lockCtx.expectedFingerprint) {
+          throw code("AGENT_FILE_BUSY", "Workspace inventory changed before commit");
+        }
+      }
       await this.io.rename(temp, join(workspace.root, MANIFEST));
     } finally {
       await this.io.rm(temp, { force: true }).catch(() => {});
@@ -563,11 +659,22 @@ export class WorkspaceFileOpener {
 
   async open(fileId) {
     try {
-      const entry = await readWorkspaceFileEntry(this.#root, fileId);
-      const accessMode = classifyFileAccess(entry);
-      if (accessMode === ACCESS_MODES.documentExtract) return await this.#documents.extract(fileId);
-      if (accessMode !== ACCESS_MODES.textRead) throw documentError("AGENT_DOCUMENT_UNSUPPORTED");
-      return await this.#openText(entry);
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const entry = await readWorkspaceFileEntry(this.#root, fileId);
+        const accessMode = classifyFileAccess(entry);
+        if (accessMode === ACCESS_MODES.documentExtract) return await this.#documents.extract(fileId);
+        if (accessMode !== ACCESS_MODES.textRead) throw documentError("AGENT_DOCUMENT_UNSUPPORTED");
+        try {
+          return await this.#openText(entry);
+        } catch (error) {
+          if (error?.code === "AGENT_DOCUMENT_NOT_FOUND" && attempt < 3) {
+            const latest = await readWorkspaceFileEntry(this.#root, fileId);
+            if (latest.storedName !== entry.storedName || latest.sha256 !== entry.sha256) continue;
+          }
+          throw error;
+        }
+      }
+      throw documentError("AGENT_DOCUMENT_NOT_FOUND");
     } catch (error) {
       throw typeof error?.code === "string" && error.code.startsWith("AGENT_DOCUMENT_") ? error : documentError("AGENT_DOCUMENT_INVALID");
     }

@@ -43,10 +43,23 @@ export class DocumentExtractionService {
   }
 
   async #extract(fileId) {
-    const entry = await readWorkspaceFileEntry(this.#root, fileId);
-
-    const path = join(this.#root, entry.storedName);
-    const bytes = await readFile(path);
+    let entry;
+    let bytes;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      entry = await readWorkspaceFileEntry(this.#root, fileId);
+      const path = join(this.#root, entry.storedName);
+      try {
+        bytes = await readFile(path);
+        break;
+      } catch (error) {
+        if (error?.code === "ENOENT" && attempt < 3) {
+          const latest = await readWorkspaceFileEntry(this.#root, fileId);
+          if (latest.storedName !== entry.storedName || latest.sha256 !== entry.sha256) continue;
+        }
+        if (error?.code === "ENOENT") throw documentError("AGENT_DOCUMENT_NOT_FOUND");
+        throw error;
+      }
+    }
     // Identity re-validation closes the manifest→read window: replaced or mutated content never reaches a parser.
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (digest !== entry.sha256) throw documentError("AGENT_DOCUMENT_INVALID");

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { FileIngestionService, WorkspaceManager } from "../workspace.mjs";
+import { FILE_LIMITS } from "../documents/file-limits.mjs";
 
 const anchor = process.env.SNN_DSH_PLUGIN_RESOLVE_FROM;
 if (!anchor) throw new Error("SNN_DSH_PLUGIN_RESOLVE_FROM is required for SNN workspace filesystem bridge");
@@ -17,7 +18,14 @@ export function apply(ctx, config = {}) {
       super(ctx);
       this.manager = new WorkspaceManager();
       this.workspacePromise = this.manager.register(config.workspaceRoot);
-      this.files = new FileIngestionService({ workspaceManager: this.manager, maxUploadBytes: config.maxEditableBytes ?? 1_048_576 });
+      const maxTotalBytes = Number.isSafeInteger(config.maxTotalBytes) && config.maxTotalBytes > 0
+        ? config.maxTotalBytes
+        : FILE_LIMITS.workspaceQuotaBytes;
+      this.files = new FileIngestionService({
+        workspaceManager: this.manager,
+        maxUploadBytes: config.maxEditableBytes ?? FILE_LIMITS.agentTextEditableBytes,
+        maxTotalBytes,
+      });
     }
     async workspace() { return this.workspacePromise; }
     async resolve(path, options = {}) {
@@ -52,7 +60,7 @@ export function apply(ctx, config = {}) {
     }
     path(value) { if (typeof value !== "string" || value.length === 0 || value.includes("\\") || value.startsWith("/") || /^[a-z]:/i.test(value) || value.startsWith("//") || value.split("/").some((part) => part === "" || part === "." || part === "..") || /[\0-\x1f]/.test(value)) throw new FsError("Workspace path is invalid", "FS_SANDBOX_DENIED"); return value.normalize("NFC"); }
     aborted(signal) { if (signal?.aborted) throw new FsError("Filesystem operation aborted", "FS_ABORTED"); }
-    error(error) { const code = error?.code; if (code === "AGENT_FILE_NOT_FOUND") return new FsError("File was not found", "FS_NOT_FOUND"); if (code === "AGENT_FILE_NOT_EDITABLE") return new FsError("File is not editable", "FS_NOT_TEXT"); if (code === "AGENT_FILE_TOO_LARGE") return new FsError("File exceeds editable size limit", "FS_TOO_LARGE"); if (code === "AGENT_FILE_EXISTS") return new FsError("File was not observed before overwrite", "FS_NOT_OBSERVED"); if (code === "AGENT_FILE_STALE") return new FsError("File changed since it was read", "FS_STALE_VERSION"); return new FsError("Workspace filesystem operation failed", "FS_IO_ERROR"); }
+    error(error) { const code = error?.code; if (code === "AGENT_FILE_NOT_FOUND") return new FsError("File was not found", "FS_NOT_FOUND"); if (code === "AGENT_FILE_NOT_EDITABLE") return new FsError("File is not editable", "FS_NOT_TEXT"); if (code === "AGENT_FILE_TOO_LARGE") return new FsError("File exceeds editable size limit", "FS_TOO_LARGE"); if (code === "AGENT_WORKSPACE_QUOTA_EXCEEDED") return new FsError("Workspace quota exceeded", "FS_QUOTA_EXCEEDED"); if (code === "AGENT_FILE_EXISTS") return new FsError("File was not observed before overwrite", "FS_NOT_OBSERVED"); if (code === "AGENT_FILE_STALE") return new FsError("File changed since it was read", "FS_STALE_VERSION"); return new FsError("Workspace filesystem operation failed", "FS_IO_ERROR"); }
   }
   new SnnWorkspaceFileSystem();
 }
