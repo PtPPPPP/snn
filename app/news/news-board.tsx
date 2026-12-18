@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import IntentLink from '../_sections/IntentLink';
+import { stageAiHandoff } from '../../lib/ai-handoff';
 import {
   NEWS_TOPICS,
   formatBeijingDate,
@@ -152,6 +153,16 @@ export default function NewsBoard() {
     [topicCounts],
   );
 
+  const explainNewsInAi = useCallback((item: NewsItem) => {
+    const ok = stageAiHandoff({
+      title: `资讯解读 · ${item.title}`,
+      draft: `我看到这条技术资讯，请结合提供的公开摘要帮我梳理核心技术背景与值得延伸学习的原理（注意：仅基于以下摘要与通用背景分析，不要编造原文未提及的实验数据或细节）：\n- 标题：${item.title}\n- 来源：${item.author}\n- 主题：${item.topics.map((t) => TOPIC_LABEL_MAP[t]).join(' / ') || '综合'}\n${item.summary ? `- 摘要：${item.summary}` : ''}`,
+      returnHref: '/news',
+      returnLabel: '科技资讯',
+    });
+    if (ok) window.location.assign('/ai');
+  }, []);
+
   return (
     <div className={s.page} id="top">
       <main className={s.container}>
@@ -295,34 +306,62 @@ export default function NewsBoard() {
         {state.kind === 'ready' && filteredItems.length > 0 && (
           <section className={s.list} aria-label="科技资讯列表">
             {filteredItems.map((item) => {
+              const learningLink = item.topics.includes('robotics')
+                ? { href: '/play/rocket', label: '延伸实验：火箭控制 ›' }
+                : item.topics.includes('ai')
+                  ? { href: '/learn/neural-networks', label: '延伸课程：神经网络 ›' }
+                  : null;
               return (
                 <article className={s.item} key={item.id}>
-                  <a
-                    className={s.itemLink}
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <div className={s.itemBody}>
-                      <div className={s.itemMetaTop}>
-                        <span className={s.itemAuthor}>{item.author}</span>
-                        <span className={s.metaDot} aria-hidden="true">·</span>
-                        <time className={s.itemDate} dateTime={item.publishedAt}>
-                          {formatBeijingDate(item.publishedAt)}
-                        </time>
-                        <div className={s.itemTags}>
-                          {item.topics.map((topic) => (
-                            <span className={s.topicTag} key={topic}>
-                              {TOPIC_LABEL_MAP[topic]}
-                            </span>
-                          ))}
+                  <div className={s.itemRow}>
+                    <a
+                      className={s.itemLink}
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <div className={s.itemBody}>
+                        <div className={s.itemMetaTop}>
+                          <span className={s.itemAuthor}>{item.author}</span>
+                          <span className={s.metaDot} aria-hidden="true">·</span>
+                          <time className={s.itemDate} dateTime={item.publishedAt}>
+                            {formatBeijingDate(item.publishedAt)}
+                          </time>
+                          <div className={s.itemTags}>
+                            {item.topics.map((topic) => (
+                              <span className={s.topicTag} key={topic}>
+                                {TOPIC_LABEL_MAP[topic]}
+                              </span>
+                            ))}
+                          </div>
                         </div>
+                        <h2 className={s.itemTitle}>{item.title}</h2>
+                        {item.summary && <p className={s.itemSummary}>{item.summary}</p>}
                       </div>
-                      <h2 className={s.itemTitle}>{item.title}</h2>
-                      {item.summary && <p className={s.itemSummary}>{item.summary}</p>}
+                    </a>
+                    <div className={s.itemActions}>
+                      <a
+                        className={s.itemAction}
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        阅读原文 ↗
+                      </a>
+                      <button
+                        type="button"
+                        className={s.itemAiBtn}
+                        onClick={() => explainNewsInAi(item)}
+                      >
+                        用 SNN AI 解读 ↗
+                      </button>
+                      {learningLink && (
+                        <IntentLink href={learningLink.href} className={s.itemLearnLink}>
+                          {learningLink.label}
+                        </IntentLink>
+                      )}
                     </div>
-                    <span className={s.itemAction}>阅读原文 ↗</span>
-                  </a>
+                  </div>
                 </article>
               );
             })}

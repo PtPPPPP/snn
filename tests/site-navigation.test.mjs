@@ -10,7 +10,7 @@ test('all public pages share navigation and mobile menu behavior', async () => {
       for (const width of [390, 820, 1366]) {
         const page = await browser.newPage({ viewport: { width, height: 900 } });
         await page.route('**/api/ai/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"online":false,"status":"offline"}' }));
-        for (const route of ['/', '/news', '/ai', '/learn/neural-networks', '/play/rocket', '/play/rocket/explain', '/play/rocket/train']) {
+        for (const route of ['/', '/learn', '/news', '/ai', '/learn/neural-networks', '/play/rocket', '/play/rocket/explain', '/play/rocket/train']) {
           await page.goto(baseUrl + route, { waitUntil: 'load' });
           await page.locator('main').waitFor();
           assert.equal(await page.locator('[data-site-shell]').count(), 1);
@@ -20,7 +20,7 @@ test('all public pages share navigation and mobile menu behavior', async () => {
           const menuSummary = page.locator('header[data-site-shell] details summary');
           if (await menuSummary.isVisible()) {
             await menuSummary.click();
-            await page.getByRole('navigation', { name: '主导航', exact: true }).getByRole('link', { name: '工作台', exact: true }).waitFor();
+            await page.getByRole('navigation', { name: '主导航', exact: true }).getByRole('link', { name: 'SNN AI', exact: true }).waitFor();
             await page.keyboard.press('Escape');
             assert.equal(await page.locator('header[data-site-shell] details').evaluate((el) => el.open), false);
           }

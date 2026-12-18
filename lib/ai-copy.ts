@@ -24,13 +24,13 @@ export const EMPTY_STATE = {
   mark: "SNN AI",
   title: "从一个问题开始。",
   description:
-    "理清一个想法，理解一段代码，或探索下一次实验。把问题带进来，一起找到下一步。",
+    "拆解一个数学与算法概念、分析刚刚的实验参数，或排查手头的工程代码。把问题带进来，一起找到下一步。",
 } as const;
 
 export const SIDEBAR = {
   sectionCode: "历史对话",
   title: "SNN AI",
-  description: "和同学一起思考、探索、构建。",
+  description: "理解原理、分析实验、推进工程。",
 } as const;
 
 export const THINKING_MODE = {
@@ -42,6 +42,20 @@ export const THINKING_MODE = {
 
 export const CLUB_PRESETS = [
   {
+    code: "概念直觉",
+    title: "神经网络与数学直觉",
+    summary: "用几何图形或小样本例子拆解梯度、偏置与 ReLU 折面",
+    prompt: "请用直观的几何与具体数字例子帮我理解下面这个神经网络或数学概念（请补充问题或公式）：\n1. 它解决了什么直观问题；\n2. 关键公式与每一项的含义；\n3. 常见误区或边界条件。",
+    thinking: true,
+  },
+  {
+    code: "实验诊断",
+    title: "强化学习与控制实验分析",
+    summary: "分析火箭着陆状态输入、制动时机、燃料代价或训练记录",
+    prompt: "围绕强化学习 / 控制实验（如火箭软着陆、状态输入换算、策略输出或 PPO 更新），帮我分析以下现象与参数问题：",
+    thinking: true,
+  },
+  {
     code: "代码排查",
     title: "代码审查与故障排查",
     summary: "定位报错根因，给出最小修复方案与验证步骤",
@@ -49,24 +63,10 @@ export const CLUB_PRESETS = [
     thinking: true,
   },
   {
-    code: "论文精读",
-    title: "论文与算法精读",
-    summary: "用直观几何或物理例子拆解核心公式与假设",
-    prompt: "帮我拆解这篇论文或算法（请在此补充题目或核心段落）：\n1. 它解决的核心问题与物理/几何直觉；\n2. 关键公式与符号含义；\n3. 适用边界与局限。",
-    thinking: true,
-  },
-  {
-    code: "控制实验",
-    title: "机器人与控制实验",
-    summary: "分析状态机、传感器数据流、奖励函数或控制回路",
-    prompt: "围绕机器人 / 强化学习控制实验（如 ROS 2、无人机或火箭着陆），帮我分析以下状态与控制策略问题：",
-    thinking: false,
-  },
-  {
-    code: "项目共创",
-    title: "社团项目立项共创",
-    summary: "把初步想法梳理成 2–4 周可交付的最小可行 Demo",
-    prompt: "我想在 SNN 发起一个 2–4 周的社团共创项目，初步想法是：",
+    code: "工程实践",
+    title: "AI 项目方案与最小原型",
+    summary: "把学习灵感梳理成可运行、可验证的最小可行实验",
+    prompt: "我想把一个 AI / 机器人想法拆解成可动手验证的最小可行原型，我的目标与现有条件是：",
     thinking: false,
   },
 ] as const;

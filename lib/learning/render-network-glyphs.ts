@@ -209,7 +209,7 @@ export function paintNetworkGlyphs({
   const bg = dark ? '#151515' : lightBackground;
   const ink = dark ? '#E8E8E2' : '#202630';
   const sub = dark ? '#BCBCB5' : '#505b6b';
-  const dim = dark ? '#62625e' : '#8796aa';
+  const dim = dark ? '#a4a4ae' : '#606b7b';
   const idle = dark ? '#454541' : '#b3becd';
 
   const layout = computeNetworkGlyphLayout({ width, height, model, input, phase, bias });

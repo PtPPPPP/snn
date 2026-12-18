@@ -24,7 +24,13 @@ import {
   THINKING_MODE,
   UNAVAILABLE_REPLY,
 } from "../../lib/ai-copy";
-import { consumeAiHandoff } from "../../lib/ai-handoff";
+import {
+  clearAiReturnContext,
+  consumeAiHandoff,
+  readAiReturnContext,
+  saveAiReturnContext,
+  type AiReturnContext,
+} from "../../lib/ai-handoff";
 import ChatInput from "./chat-input";
 import ChatMessage, { type ChatMessageModel } from "./chat-message";
 import ConversationSidebar from "./conversation-sidebar";
@@ -144,6 +150,7 @@ export default function AiChat() {
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [returnContext, setReturnContext] = useState<AiReturnContext | null>(null);
   // Hydration-safe: server snapshot is always false; the persisted value is
   // applied by React right after hydration via the external store.
   const thinkingMode = useSyncExternalStore(
@@ -266,8 +273,24 @@ export default function AiChat() {
         if (handoff.draft) {
           setExternalDraft({ text: handoff.draft, seq: now() });
         }
+        if (handoff.returnHref) {
+          const savedReturn = saveAiReturnContext({
+            conversationId: handoffConv.id,
+            href: handoff.returnHref,
+            label: handoff.returnLabel || "原学习页面",
+            title: handoff.title,
+          });
+          setReturnContext(savedReturn);
+        } else {
+          clearAiReturnContext();
+          setReturnContext(null);
+        }
         setLoaded(true);
         return;
+      }
+      const existingReturn = readAiReturnContext();
+      if (existingReturn) {
+        setReturnContext(existingReturn);
       }
       setConversations(list);
       const storedActiveId = getActiveConversationId();
@@ -713,7 +736,14 @@ export default function AiChat() {
   return (
     <main className={styles.page}>
       <header className={styles.header}>
-        <span className={styles.workspaceTitle}>SNN AI · 工作台</span>
+        <div className={styles.headerLeft}>
+          <span className={styles.workspaceTitle}>SNN AI · 工作台</span>
+          {returnContext && (!returnContext.conversationId || returnContext.conversationId === activeId) ? (
+            <Link href={returnContext.href} className={styles.returnPill}>
+              ← 返回{returnContext.label}
+            </Link>
+          ) : null}
+        </div>
         <div className={styles.headerRight}>
           <ModeSwitch mode={mode} onChange={handleModeChange} agentAvailable={agent.isAgentAvailable} />
           {mode === "agent" ? (
@@ -929,8 +959,9 @@ export default function AiChat() {
                         ))}
                       </div>
                       <nav className={styles.emptyLinks} aria-label="探索 SNN">
+                        <Link href="/learn">学习中心 <span aria-hidden="true">↗</span></Link>
                         <Link href="/learn/neural-networks">神经网络笔记 <span aria-hidden="true">↗</span></Link>
-                        <Link href="/play/rocket/explain">理解神经网络 <span aria-hidden="true">↗</span></Link>
+                        <Link href="/play/rocket">火箭控制实验 <span aria-hidden="true">↗</span></Link>
                       </nav>
                     </div>
                   ) : (

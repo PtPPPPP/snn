@@ -251,17 +251,58 @@
   border-bottom: 0;
 }
 
-.itemLink {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 24px;
-  align-items: center;
-  padding: 24px 28px;
+.itemRow {
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   transition: background var(--motion-fast) var(--ease);
 }
 
-.itemLink:hover {
+.itemRow:hover {
   background: var(--surface-2);
+}
+
+.itemLink {
+  display: block;
+}
+
+.itemActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.itemAiBtn, .itemLearnLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.itemAiBtn {
+  border: 1px solid var(--border-default);
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+.itemAiBtn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-active);
+}
+
+.itemLearnLink {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.itemLearnLink:hover {
+  opacity: 0.88;
 }
 
 .itemBody {
@@ -479,9 +520,7 @@
     min-height: 44px;
   }
 
-  .itemLink {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+  .itemRow {
     padding: 18px 16px;
   }
 
@@ -495,7 +534,6 @@
   }
 
   .itemAction {
-    justify-self: start;
     padding-top: 2px;
   }
 

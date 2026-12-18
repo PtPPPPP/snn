@@ -4,6 +4,7 @@ import Link from '../../../_sections/IntentLink';
 import {initialState,type Policy} from '../../../../lib/rocket/physics.mjs';
 import {flightReplay,type ReplayFrame} from '../../../../lib/rocket/replay.mjs';
 import {nodeCalculation} from '../../../../lib/rocket/decision-lesson.mjs';
+import {recordLabProgress,recordModuleVisit} from '../../../../lib/ai-handoff';
 import NeuronPlayground from './neuron-playground';
 import RocketTutor from './rocket-tutor';
 import LessonNetwork from './lesson-network';
@@ -18,6 +19,7 @@ export default function HeightLesson(){
  const [index,setIndex]=useState(0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(.25);
  const [askSnapshot,setAskSnapshot]=useState<{time:number;selection:string;context:string}|null>(null);
  const [stage,setStage]=useState(3),[picked,setPicked]=useState(0);
+ useEffect(()=>{recordModuleVisit('/play/rocket/explain');},[]);
  useEffect(()=>{
   const ac=new AbortController();
   fetch('/rocket/energy.json',{signal:ac.signal}).then(r=>{if(!r.ok)throw new Error('load');return r.json();}).then((model:Policy)=>{
@@ -47,7 +49,7 @@ export default function HeightLesson(){
   animation=requestAnimationFrame(tick);
   return()=>cancelAnimationFrame(animation);
  },[playing,speed,data]);
- const introduction=<><div className={styles.pageIntro}><div><span className={styles.pageEyebrow}>EXPERIMENT / 03</span><h1 className={styles.pageTitle}>网络怎样推理</h1></div><small>选择时刻与神经元，观察真实决策</small></div>
+ const introduction=<><div className={styles.pageIntro}><div><span className={styles.pageEyebrow}>实验 03 · 策略网络实时推理（非录像）</span><h1 className={styles.pageTitle}>网络怎样推理</h1></div><small>选择时刻与神经元，观察真实决策</small></div>
    <p className={styles.quickGuide}><b>本页目标</b> 看高度、速度等 7 个飞行状态怎样逐层算出油门。<span>入门：选计算步骤 → 点神经元 → 单步看下一刻。</span></p></>;
  if(!data)return <main className={styles.page}>{introduction}<p role="status">{error||'正在生成真实策略的飞行轨迹…'}</p></main>;
  const {model,frames}=data,frame=frames[index],previous=frames[Math.max(0,index-1)];
@@ -58,15 +60,15 @@ export default function HeightLesson(){
  const status=state.result?(state.result==='success'?'成功接地':'飞行结束'):state.thrust>150?'点火制动':state.thrust>5?'调整推力':'自由下落';
  const rawValues=[frame.observed.h.toFixed(1)+' 米',frame.observed.v.toFixed(1)+' 米/秒',frame.observed.fuel.toFixed(2)+' 千克',frame.observed.thrust.toFixed(0)+' 牛'];
  const tutorSnapshot={time:frame.observed.t,selection:stage===0?names[picked]:stage===3?'输出神经元':`第${stage}组第${neuron+1}号神经元`,context:JSON.stringify({model:'Energy PPO 7-128-128-1',observed:frame.observed,displayedState:state,throttle:t.throttle,selectedLayer:stage,selectedNeuron:stage===0?picked+1:neuron+1,inputNames:names,networkInputs:t.inputs,calculation:stage===0?null:{sum:calc.sum,bias:calc.bias,output:calc.output,terms:calc.terms.map(v=>[v.index+1,...[v.input,v.weight,v.product].map(n=>Number(n.toFixed(5)))])},termColumns:['序号','输入','系数','贡献'],rule:'隐藏层所有贡献相加加b后Tanh；输出层线性求和后限制[-1,1]，(值+1)/2变成油门；速度负数为下降'})};
- function seek(i:number){const next=Math.max(0,Math.min(frames.length-1,Math.round(i)));playhead.current=frames[next].state.t;setIndex(next);setPlaying(false);}
+ function seek(i:number){const next=Math.max(0,Math.min(frames.length-1,Math.round(i)));playhead.current=frames[next].state.t;setIndex(next);setPlaying(false);recordLabProgress('/play/rocket/explain',{status:'in_progress',summary:`观察 t=${frames[next].state.t.toFixed(2)}s 策略网络推理`});}
  return <main className={styles.page} data-realtime="true">
   {introduction}
   <NeuronPlayground/>
   <div className={styles.workspace}>
    <section className={styles.diagram}>
-  <div className={styles.steps}>{steps.map((label,i)=><button key={label} aria-current={stage===i?'step':undefined} onClick={()=>{setStage(i);setPicked(0);}}>{label}</button>)}</div>
+  <div className={styles.steps}>{steps.map((label,i)=><button key={label} aria-current={stage===i?'step':undefined} onClick={()=>{setStage(i);setPicked(0);recordLabProgress('/play/rocket/explain',{status:i<3?'completed':'in_progress',summary:`已拆解「${label}」阶段算式`});}}>{label}</button>)}</div>
 
-    <div className={styles.networkTools}><div className={styles.networkPrompt}><b>点选神经元，查看计算</b><div className={styles.diagramControls} role="group" aria-label="飞行回放控制"><button onClick={()=>setPlaying(!playing)}>{playing?'暂停':'播放'}</button><button disabled={index===0} onClick={()=>seek(index-1)}>上一步</button><button disabled={ended} onClick={()=>seek(index+1)}>单步 →</button></div></div>{stage<3&&<label>{stage===0?'输入编号':'神经元编号'} <select aria-label="选择神经元编号" value={picked} onChange={e=>setPicked(Number(e.target.value))}>{Array.from({length:stage===0?7:128},(_,i)=><option key={i} value={i}>{i+1}{stage===0?' · '+names[i]:''}</option>)}</select></label>}</div>
+    <div className={styles.networkTools}><div className={styles.networkPrompt}><b>点选神经元，查看计算</b><div className={styles.diagramControls} role="group" aria-label="飞行回放控制"><button onClick={()=>setPlaying(!playing)}>{playing?'暂停':'播放'}</button><button disabled={index===0} onClick={()=>seek(index-1)}>上一步</button><button disabled={ended} onClick={()=>seek(index+1)}>单步 →</button></div></div>{stage<3&&<label>{stage===0?'输入编号':'神经元编号'} <select aria-label="选择神经元编号" value={picked} onChange={e=>{const next=Number(e.target.value);setPicked(next);recordLabProgress('/play/rocket/explain',{status:'in_progress',summary:`检查${stage===0?'输入':'神经元'} #${next+1} 计算`});}}>{Array.from({length:stage===0?7:128},(_,i)=><option key={i} value={i}>{i+1}{stage===0?' · '+names[i]:''}</option>)}</select></label>}</div>
     <LessonNetwork before={old} after={t} stage={stage} inputValues={rawValues} liveAll selected={stage===0?picked:neuron} playing={playing} model={model} onPick={(s,i)=>{setStage(s);setPicked(i);}}/>
     <p className={styles.legend}>蓝色为正贡献 · 棕橙色为负贡献 · 深浅表示大小，弱线省略绘制</p>
     <section className={styles.flightTimeline} aria-label="飞行时间轴">

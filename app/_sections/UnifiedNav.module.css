@@ -74,6 +74,8 @@
 }
 .contextPill[data-member="true"]:hover { opacity: 0.88; }
 .contextDot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-success); flex-shrink: 0; }
+.contextDot[data-status="visited"] { background: var(--text-muted); }
+.contextDot[data-status="in_progress"] { background: var(--accent); }
 .mobileMenu, .whenOpen { display: none; }
 .mobileMenu[open] .whenOpen { display: inline; }
 .mobileMenu[open] .whenClosed { display: none; }
@@ -92,7 +94,8 @@
   color: var(--text-muted);
   font-size: 12px;
 }
-.labLabel { font-family: var(--snn-font-body); font-size: 12px; color: var(--text-muted); white-space: nowrap; flex-shrink: 0; }
+.labLabel { display: inline-flex; align-items: center; min-height: 36px; font-family: var(--snn-font-body); font-size: 12px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; transition: color var(--motion-fast) var(--ease); }
+.labLabel:hover { color: var(--accent-text); }
 .labBar nav { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .labBar nav a {
   position: relative;
@@ -106,7 +109,9 @@
   flex-shrink: 0;
   transition: color var(--motion-fast) var(--ease);
 }
-.labBar nav a[data-visited]::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--status-success); opacity: 0.9; }
+.labBar nav a[data-visited]::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--text-muted); opacity: 0.9; }
+.labBar nav a[data-progress="in_progress"]::after { background: var(--accent); }
+.labBar nav a[data-progress="completed"]::after { background: var(--status-success); }
 .labBar nav a[aria-current], .labBar nav a:hover { color: var(--text-primary); }
 .labBar nav a[aria-current] { color: var(--accent-text); font-weight: 550; }
 .labBar nav a[aria-current]::before { content: ''; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import IntentLink from '../../_sections/IntentLink';
 import { valueColor } from '../../../lib/design/value-color';
+import { saveHeroLineSnapshot } from '../../../lib/ai-handoff';
 import s from './calibrated-sheet.module.css';
 
 type Point = [number, number];
@@ -54,6 +55,7 @@ export default function HeroPoster() {
   const dragRef = useRef<{ startPointerRad: number; startAngleDeg: number } | null>(null);
   const prevLabelsRef = useRef<(0 | 1)[] | null>(null);
   const prevSolvedRef = useRef(false);
+  const userTouchedRef = useRef(false);
 
   const [w1, w2] = useMemo(() => {
     const rad = (angleDeg * Math.PI) / 180;
@@ -144,6 +146,7 @@ export default function HeroPoster() {
     const nowRad = pointerToMathRad(event.clientX, event.clientY);
     const deltaRad = wrapRadDelta(nowRad - dragRef.current.startPointerRad);
     const nextDeg = normalizeDeg(dragRef.current.startAngleDeg + (deltaRad * 180) / Math.PI);
+    userTouchedRef.current = true;
     setAngleDeg(nextDeg);
   };
 
@@ -158,7 +161,15 @@ export default function HeroPoster() {
     setDragging(false);
   };
 
-  const stepAngle = (delta: number) => setAngleDeg((prev) => normalizeDeg(prev + delta));
+  const stepAngle = (delta: number) => {
+    userTouchedRef.current = true;
+    setAngleDeg((prev) => normalizeDeg(prev + delta));
+  };
+
+  useEffect(() => {
+    if (!userTouchedRef.current) return;
+    saveHeroLineSnapshot(angleDeg, solved);
+  }, [angleDeg, solved]);
 
   // Tangent direction along w1*x1 + w2*x2 = 0 is (-w2, w1) in math coords -> SVG (-w2, -w1)
   const dirSvgX = -w2;
@@ -188,19 +199,22 @@ export default function HeroPoster() {
     <section className={s.heroWrap} aria-label="SNN 首页">
       {/* Centered Apple-style Editorial Header */}
       <div className={s.heroIntro}>
-        <p className={s.heroEyebrow}>SNN 学生科技社团</p>
+        <p className={s.heroEyebrow}>SNN · Interactive AI Learning &amp; Lab</p>
         <h1 className={s.displayWord}>
           从一条线，<span>看见智能。</span>
         </h1>
         <p className={s.subtitleLine}>
-          亲手拖动下面的分类边界，从直观几何走进神经网络、智能控制与 AI 工程实践。
+          通过可以亲手操作的实验，直观理解神经网络、强化学习与智能控制。
         </p>
         <div className={s.heroCtaRow}>
           <IntentLink href="/learn/neural-networks" className={s.btnPrimary}>
-            进入神经网络课
+            开始交互学习
           </IntentLink>
-          <IntentLink href="/news" className={s.btnLink}>
-            科技资讯 ›
+          <IntentLink href="/play/rocket" className={s.btnSecondary}>
+            探索控制实验
+          </IntentLink>
+          <IntentLink href="/learn" className={s.btnLink}>
+            学习中心 ›
           </IntentLink>
           <IntentLink href="/ai" className={s.btnLink}>
             SNN AI 工作台
@@ -483,11 +497,14 @@ export default function HeroPoster() {
             <div className={s.solvedCallout} role="status">
               <p className={s.solvedQuestion}>
                 <strong className={s.solvedTag}>8/8 全部分开</strong>
-                “只靠绕中心旋转就够了——如果两组点都在中心同一侧呢？”
+                你已经找到一条过中心的分类线（θ = {angleDeg}°）——但如果两组点都在中心同一侧，只靠旋转还够吗？
               </p>
               <div className={s.solvedActions}>
                 <IntentLink href="/learn/neural-networks#classification-demo" className={s.btnLink}>
-                  带着问题进第 01 课 ›
+                  带着角度进第 01 节 ›
+                </IntentLink>
+                <IntentLink href="/learn/neural-networks#center-limit" className={s.btnLink}>
+                  挑战第 06 节同侧点 ›
                 </IntentLink>
                 <IntentLink href="/play/rocket" className={s.btnLink}>
                   试试火箭回收 ›

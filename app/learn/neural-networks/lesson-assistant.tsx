@@ -141,7 +141,7 @@ export default function LessonAssistant({context,selectedText,getSnapshot,classN
    {role:'assistant' as const,content:t.answer},
   ]);
   const draftText=draft.trim()||(!completed.length?`我在学习《神经网络学习笔记 · ${context.title||'当前章节'}》${quote?`（引用：「${quote.slice(0,160)}」）`:''}，请帮我深入拆解这一节的核心原理：`:'');
-  if(stageAiHandoff({title:`课程答疑 · ${context.title||'神经网络'}`,messages:completed,draft:draftText})){
+  if(stageAiHandoff({title:`课程答疑 · ${context.title||'神经网络'}`,messages:completed,draft:draftText,returnHref:context.id?`/learn/neural-networks#${context.id}`:'/learn/neural-networks',returnLabel:`神经网络 · ${context.title||'当前章节'}`})){
    window.location.assign('/ai');
   }
  }
@@ -149,31 +149,31 @@ export default function LessonAssistant({context,selectedText,getSnapshot,classN
 
  return <section className={`${styles.assistant}${className?` ${className}`:''}`} aria-label="SNN AI 随页答疑" data-lesson-assistant>
   <header className={styles.header}>
-   <div><span className={styles.identifier}>SNN / STUDY ASSISTANT</span><h2>随页答疑</h2></div>
-   <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><button type="button" className={styles.command} onClick={openInAiWorkspace} title="带着当前上下文进入 SNN AI 工作台继续提问">[深聊 ↗]</button><button type="button" className={styles.command} disabled={busy||connection==='checking'} onClick={()=>void checkConnection()} aria-label="重新检查 SNN AI 连接">[连接]</button></div>
+   <h2>随页答疑</h2>
+   <div style={{display:'flex',gap:6,flexWrap:'wrap'}}><button type="button" className={styles.command} onClick={openInAiWorkspace} title="带着当前上下文进入 SNN AI 工作台继续提问">深聊 ↗</button><button type="button" className={styles.command} disabled={busy||connection==='checking'} onClick={()=>void checkConnection()} aria-label="重新检查 SNN AI 连接">连接</button></div>
   </header>
   <div className={styles.context}>
    <span className={styles.meta}>当前提问对象</span><strong>{context.title||'当前课程'}</strong>
-   {quote?<div className={styles.selection}><blockquote>{quote}</blockquote><button className={styles.command} type="button" onClick={()=>setIgnoredSelection(selectedText.trim())}>[取消引用]</button></div>:<p>选中正文中的一句话，带着它一起问。</p>}
+   {quote?<div className={styles.selection}><blockquote>{quote}</blockquote><button className={styles.command} type="button" onClick={()=>setIgnoredSelection(selectedText.trim())}>取消引用</button></div>:<p>选中正文中的一句话，带着它一起问。</p>}
   </div>
   <div className={styles.transcript} ref={transcript} role="log" aria-label="课程问答记录" aria-live="off" onScroll={event=>{const el=event.currentTarget;setFollowAnswer(el.scrollHeight-el.scrollTop-el.clientHeight<48);}}>
    {!turns.length?<div className={styles.empty}>
     <p>读到哪里，就问到哪里。</p><span>提问时会附上当前章节{context.snapshot!==undefined?'和实验参数':''}；继续阅读不会改变已经发出的问题。</span>
-    <div className={styles.suggestions}>{['用当前例子解释这一节','把这一步的计算展开'].map(question=><button type="button" key={question} onClick={()=>suggest(question)}>[{question}]</button>)}</div>
+    <div className={styles.suggestions}>{['用当前例子解释这一节','把这一步的计算展开','根据当前参数给我一道小练习'].map(question=><button type="button" key={question} onClick={()=>suggest(question)}>{question}</button>)}</div>
    </div>:turns.map(turn=><article key={turn.id} className={styles.turn}>
     <span className={styles.turnContext}>{turn.title}</span><h3>{turn.question}</h3>
     {turn.quote&&<details className={styles.sentQuote}><summary>所引文字</summary><blockquote>{turn.quote}</blockquote></details>}
     <div className={styles.answer}>{turn.answer?<MarkdownContent text={turn.answer}/>:turn.state==='streaming'?<p className={styles.pending}>{reasoning?'正在思考…':'正在等待 SNN AI…'}</p>:null}</div>
     {turn.notice&&<p className={styles.notice} role={turn.state==='failed'?'alert':'status'}>{turn.notice}</p>}
-    {(turn.state==='stopped'||turn.state==='failed')&&<button className={styles.command} type="button" disabled={busy} onClick={()=>void send(turn.question,turn)}>[重试这个问题]</button>}
+    {(turn.state==='stopped'||turn.state==='failed')&&<button className={styles.command} type="button" disabled={busy} onClick={()=>void send(turn.question,turn)}>重试这个问题</button>}
    </article>)}
   </div>
-  {!followAnswer&&busy&&<button type="button" className={styles.follow} onClick={()=>setFollowAnswer(true)}>[查看正在生成的回答 ↓]</button>}
+  {!followAnswer&&busy&&<button type="button" className={styles.follow} onClick={()=>setFollowAnswer(true)}>查看正在生成的回答 ↓</button>}
   <span className={styles.screenReader} role="status">{busy?'正在生成回答':latest?.state==='complete'?'回答已完成':latest?.notice??''}</span>
   <form className={styles.composer} onSubmit={event=>{event.preventDefault();void send();}}>
    <label htmlFor={inputId}>你的问题</label>
    <textarea id={inputId} ref={input} value={draft} maxLength={1000} rows={3} onChange={event=>setDraft(event.target.value)} placeholder={quote?'关于选中的这句话…':'这里的计算，我想问…'} onKeyDown={event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();void send();}}}/>
-   <div className={styles.composerActions}><span>Ctrl / ⌘ + Enter</span>{busy?<button className={styles.send} type="button" onClick={stop}>[停止回答]</button>:<button className={styles.send} type="submit" disabled={!draft.trim()}>[发送 →]</button>}</div>
+   <div className={styles.composerActions}><span>Ctrl / ⌘ + Enter</span>{busy?<button className={styles.send} type="button" onClick={stop}>停止回答</button>:<button className={styles.send} type="submit" disabled={!draft.trim()}>发送 →</button>}</div>
   </form>
   <footer className={styles.footer}><div className={styles.connectionLine}><span>{connection==='checking'?'检查连接…':connection==='online'?'SNN AI · 已连接':localPreview?'本地预览 · 未连接':'SNN AI · 连接未成功'}</span>{connection==='online'&&model&&<span className={styles.model} title={model}>{model}</span>}</div>{connection==='unavailable'&&<p className={styles.connectionNote}>{localPreview?'本地来源可能未被服务允许。本页未连通，不代表模型离线。':'本页尚未连通服务，请检查连接后重试。'}</p>}</footer>
  </section>;

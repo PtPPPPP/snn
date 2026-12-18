@@ -336,10 +336,23 @@ test("xlsx extracted text parser structures workbook sheets and cells in coordin
   assert.equal(sheets[1].rows[0].cells.B.value, "42");
 });
 
-test("AI handoff and learning progress helpers persist, consume once, and track visited labs", async () => {
+test("AI handoff and learning progress helpers persist, consume once, and track three-state progress", async () => {
   const source = readFileSync(new URL("../lib/ai-handoff.ts", import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const { stageAiHandoff, consumeAiHandoff, markLabVisited, readVisitedLabs } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
+  const {
+    stageAiHandoff,
+    consumeAiHandoff,
+    markLabVisited,
+    readVisitedLabs,
+    readLearningState,
+    recordModuleVisit,
+    recordCourseProgress,
+    recordLabProgress,
+    saveHeroLineSnapshot,
+    readHeroLineSnapshot,
+    getResumeTarget,
+    resetLearningProgress,
+  } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
 
   const map = new Map();
   const storage = {
@@ -358,6 +371,8 @@ test("AI handoff and learning progress helpers persist, consume once, and track 
           { role: "assistant", content: "为了让分数面产生折痕。" },
         ],
         draft: "那多层 ReLU 呢？",
+        returnHref: "/learn/neural-networks#nonlinear-space",
+        returnLabel: "神经网络 · ReLU",
       },
       storage,
     ),
@@ -369,12 +384,52 @@ test("AI handoff and learning progress helpers persist, consume once, and track 
   assert.equal(consumed.title, "课程答疑 · ReLU");
   assert.equal(consumed.messages.length, 2);
   assert.equal(consumed.draft, "那多层 ReLU 呢？");
+  assert.equal(consumed.returnHref, "/learn/neural-networks#nonlinear-space");
+  assert.equal(consumed.returnLabel, "神经网络 · ReLU");
   assert.equal(consumeAiHandoff(storage), null);
+
+  // Open redirects must be rejected from returnHref
+  stageAiHandoff({ title: "Unsafe", draft: "hello", returnHref: "//evil.example.com/phish" }, storage);
+  assert.equal(consumeAiHandoff(storage).returnHref, undefined);
 
   assert.deepEqual(readVisitedLabs(storage), []);
   assert.deepEqual(markLabVisited("/learn/neural-networks/relu/", storage), ["/learn/neural-networks"]);
   assert.deepEqual(markLabVisited("/play/rocket/explain", storage), ["/learn/neural-networks", "/play/rocket/explain"]);
   assert.deepEqual(markLabVisited("/unrelated", storage), ["/learn/neural-networks", "/play/rocket/explain"]);
+  // Revisiting a previously visited module moves it to the end as latest
+  assert.deepEqual(markLabVisited("/learn/neural-networks", storage), ["/play/rocket/explain", "/learn/neural-networks"]);
+
+  // Structured v2 learning state: browsing != completed, chapter recovery, hero sync & reset
+  resetLearningProgress(storage);
+  assert.equal(getResumeTarget(readLearningState(storage)), null);
+
+  recordModuleVisit("/learn/neural-networks", storage, 1000);
+  let state = readLearningState(storage);
+  assert.equal(state.modules["/learn/neural-networks"]?.status, "visited");
+
+  recordCourseProgress({ chapterId: "bias", chapterIndex: 6, chapterTitle: "让它平移：引入 b", interacted: true }, storage, 2000);
+  state = readLearningState(storage);
+  assert.equal(state.modules["/learn/neural-networks"]?.status, "in_progress");
+  assert.equal(getResumeTarget(state)?.href, "/learn/neural-networks#bias");
+
+  // Visiting rocket moves lastActiveRoute to rocket, then returning to course restores course as latest
+  recordModuleVisit("/play/rocket", storage, 3000);
+  assert.equal(getResumeTarget(readLearningState(storage))?.route, "/play/rocket");
+  recordModuleVisit("/learn/neural-networks", storage, 4000);
+  assert.equal(getResumeTarget(readLearningState(storage))?.href, "/learn/neural-networks#bias");
+  assert.equal(readLearningState(storage).modules["/learn/neural-networks"]?.status, "in_progress");
+
+  // Completing rocket does not downgrade on revisit
+  recordLabProgress("/play/rocket", { status: "completed", summary: "软着陆 0.8 m/s" }, storage, 5000);
+  recordModuleVisit("/play/rocket", storage, 6000);
+  assert.equal(readLearningState(storage).modules["/play/rocket"]?.status, "completed");
+
+  // Hero line snapshot
+  saveHeroLineSnapshot(45, true, storage, 7000);
+  assert.deepEqual(readHeroLineSnapshot(storage), { angleDeg: 45, solved: true, updatedAt: 7000 });
+
+  resetLearningProgress(storage);
+  assert.equal(getResumeTarget(readLearningState(storage)), null);
 });
 
 test("deleteConversationLifecycle returns updated remaining list for non-active deletion and store recovers after openDb failure", async () => {

@@ -26,9 +26,9 @@ for (const [name, viewport] of viewports) {
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator("main h1")).toContainText("从一条线，");
     await expect(page.locator('#join a[href="/join/interview"]')).toBeVisible();
-    await expect(page.locator('#learning-lab a[href="/ai"]')).toBeVisible();
-    await expect(page.locator('#learning-lab a[href="/news"]')).toBeVisible();
-    for (const section of ["news-briefing", "learning-lab", "activities", "join"]) {
+    await expect(page.locator('#ai-showcase a[href="/ai"]')).toBeVisible();
+    await expect(page.locator('#news-briefing a[href="/news"]').first()).toBeVisible();
+    for (const section of ["learning-lab", "learning-path", "ai-showcase", "news-briefing", "activities", "join"]) {
       await expect(page.locator(`#${section}`)).toBeVisible();
       await expect(page.locator(`#${section} h2`).first()).toBeVisible();
     }
@@ -37,9 +37,12 @@ for (const [name, viewport] of viewports) {
     await expect(page.locator("footer")).toBeVisible();
     if (viewport.width > 860) {
       await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "学习", exact: true })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "实验", exact: true })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "SNN AI", exact: true })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "资讯", exact: true })).toBeVisible();
-      await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "工作台", exact: true })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "项目", exact: true })).toHaveCount(0);
+      await expect(page.locator("[data-context-pill]")).toHaveText("开始学习");
     }
     // Both async sections above the link change its document position as they load.
     await expect(page.getByLabel("正在读取近期科技资讯")).toHaveCount(0, { timeout: 20_000 });
@@ -69,6 +72,7 @@ test("homepage reduced-motion smoke", async ({ page }) => {
 });
 
 test("homepage reuses inlined CSS with zero duplicate requests and loads styles on navigation", async ({ page, context }) => {
+  test.skip(Boolean(process.env.SNN_BROWSER_BASE_URL), "Inlined public documents are only served by built worker");
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.enable");
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
@@ -101,13 +105,13 @@ test("homepage reuses inlined CSS with zero duplicate requests and loads styles 
 
   // Navigating back to / and then to /ai and /learn/neural-networks loads target styles.
   await page.goto("/", { waitUntil: "load" });
-  await page.locator('#learning-lab a[href="/ai"]').click();
+  await page.locator('#ai-showcase a[href="/ai"]').click();
   await page.waitForURL("**/ai");
   await expect(page.locator("[data-chat-composer]")).toBeVisible();
   expect(await page.locator("[data-chat-composer]").evaluate((el) => getComputedStyle(el).borderRadius)).not.toBe("0px");
 
   await page.goto("/", { waitUntil: "load" });
-  await page.locator('#learning-lab a[href="/learn/neural-networks"]').click();
+  await page.locator('#learning-lab a[href="/learn/neural-networks"]').first().click();
   await page.waitForURL("**/learn/neural-networks");
   await expect(page.locator("main h1")).toBeVisible();
 });
@@ -193,7 +197,7 @@ test("homepage decision line hydrates without layout shift, solves classificatio
   const mobilePage = await mobileContext.newPage();
   mobilePage.on("pageerror", (error) => errors.push(error.message));
   mobilePage.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-  await mobilePage.goto("/", { waitUntil: "load" });
+  await mobilePage.goto("/", { waitUntil: "networkidle" });
   await expect(mobilePage.locator('svg[data-snn-hero-field="true"]')).toBeVisible();
   await mobilePage.getByRole("button", { name: "+15°" }).click();
   await expect(mobilePage.getByText(/θ\s*=\s*-45°/)).toBeVisible();
@@ -213,7 +217,7 @@ for (const [name, viewport] of viewports) {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.route("**/api/ai/status", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ online: false, model: null, status: "offline" }) }));
     await page.setViewportSize(viewport);
-    await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+    await page.goto("/ai/", { waitUntil: "networkidle" });
     await expect(page.locator('section[aria-label="SNN AI Chat"]')).toBeVisible();
     await expect(page.locator("#ai-message")).toBeVisible();
     await expect(page.getByRole("button", { name: /深度思考/ })).toBeVisible();
@@ -259,9 +263,9 @@ async function seedConversation(page, conversation) {
 
 test("AI delete dialog keyboard smoke", async ({ page }) => {
   await mockAiStatusOffline(page);
-  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.goto("/ai/", { waitUntil: "networkidle" });
   await seedConversation(page, { id: "browser-smoke", title: "Browser smoke conversation", createdAt: Date.now(), updatedAt: Date.now(), messages: [{ role: "user", content: `https://example.com/${"unbroken-token-".repeat(90)}\n第一段消息。\n\n第二段消息。` }], version: 1 });
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.reload({ waitUntil: "networkidle" });
   const messageBubble = page.locator('[class*="messageBubble"]').first();
   await expect(messageBubble).toBeVisible();
   expect(await messageBubble.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -292,7 +296,7 @@ test("AI thinking preference restores without hydration errors", async ({ page }
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
   await mockAiStatusOffline(page);
   await page.addInitScript("localStorage.setItem('snn-ai-thinking-mode', 'true')");
-  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.goto("/ai/", { waitUntil: "networkidle" });
   const toggle = page.getByRole("button", { name: /深度思考/ });
   // Persisted preference restored after hydration, without any hydration error.
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -310,7 +314,7 @@ test("AI thinking preference restores without hydration errors", async ({ page }
 test("AI first-message title persists after response completion and reload", async ({ page }) => {
   await mockAiStatusOffline(page);
   await page.route("**/api/ai/chat/stream", (route) => route.fulfill({ status: 503, contentType: "text/plain", body: "offline" }));
-  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.goto("/ai/", { waitUntil: "networkidle" });
   await page.fill("#ai-message", "帮我分析一下这个项目");
   await page.keyboard.press("Enter");
   await expect(page.locator('[class*="streamNotice"]').first()).toBeVisible();
@@ -318,7 +322,7 @@ test("AI first-message title persists after response completion and reload", asy
   await expect(title).toHaveText("帮我分析一下这个项目");
   await page.waitForTimeout(900);
   await expect(title).toHaveText("帮我分析一下这个项目");
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.reload({ waitUntil: "networkidle" });
   await expect(page.locator('[class*="historyItemTitle"]').first()).toHaveText("帮我分析一下这个项目");
 });
 
@@ -326,7 +330,7 @@ test("AI first-message title persists after response completion and reload", asy
 // geometry — previously it shrank 40px → 36px and made the composer jump.
 test("AI composer textarea keeps geometry while disabled", async ({ page }) => {
   await mockAiStatusOffline(page);
-  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.goto("/ai/", { waitUntil: "networkidle" });
   const textarea = page.locator("#ai-message");
   const enabledHeight = await textarea.evaluate((element) => element.getBoundingClientRect().height);
   await textarea.evaluate((element) => { element.disabled = true; });
@@ -345,9 +349,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
       messages.push({ role: "assistant", content: "这是用于验证保留空间的助手回复。".repeat(16) });
     }
     await page.setViewportSize(viewport);
-    await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+    await page.goto("/ai/", { waitUntil: "networkidle" });
     await seedConversation(page, { id: `audit-max-${viewport.width}`, title: `max multiline ${viewport.width}`, createdAt: Date.now(), updatedAt: Date.now(), messages, version: 1 });
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.locator('[class*="messageBubble"]').last()).toBeVisible();
     await page.fill("#ai-message", Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行多行输入`).join("\n"));
     await page.locator('[class*="messages"]').evaluate((element) => { element.scrollTop = element.scrollHeight; });
     const bubble = page.locator('[class*="messageBubble"]').last();
@@ -365,8 +370,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test(`QuickJumpModal traps Tab/Shift+Tab focus and restores focus on close (${viewport.width}px)`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await page.goto("/", { waitUntil: "load" });
-    await page.waitForFunction(() => typeof window.__VINEXT_HYDRATED_AT === "number");
+    await page.goto("/", { waitUntil: "networkidle" });
+    await page.waitForFunction(() => {
+      if (typeof window.__VINEXT_HYDRATED_AT !== "number") return false;
+      const btn = document.querySelector('button[aria-label="快速跳转"]');
+      return Boolean(btn && Object.keys(btn).some((key) => key.startsWith("__reactProps")));
+    });
 
     const trigger = page.getByRole("button", { name: "快速跳转" });
     await trigger.focus();
@@ -433,14 +442,15 @@ test("AI chat enforces outbound context window across 13+ rounds, keeps full his
     });
   });
 
-  await page.goto("/ai/", { waitUntil: "domcontentloaded" });
+  await page.goto("/ai/", { waitUntil: "networkidle" });
   const initialMessages = [];
   for (let i = 1; i <= 12; i += 1) {
     initialMessages.push({ role: "user", content: `Q${i}` });
     initialMessages.push({ role: "assistant", content: `A${i}` });
   }
   await seedConversation(page, { id: "window-13", title: "Window 13", createdAt: Date.now(), updatedAt: Date.now(), messages: initialMessages, version: 1 });
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(page.getByText("Q1", { exact: true })).toBeVisible();
 
   // Turn 13 (25 total local messages -> outbound trims oldest complete turn to 23 messages)
   await page.fill("#ai-message", "Q13");
@@ -458,7 +468,7 @@ test("AI chat enforces outbound context window across 13+ rounds, keeps full his
   expect(sentPayloads[1].messages[0]).toEqual({ role: "user", content: "Q3" });
 
   // Full history survives reload
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.reload({ waitUntil: "networkidle" });
   await expect(page.getByText("Q1", { exact: true })).toBeVisible();
   await expect(page.getByText("reply:Q14", { exact: true })).toBeVisible();
 
@@ -604,4 +614,126 @@ test("homepage news briefing preserves stale cache, soft cold-start, empty list,
   await expect(page.getByRole("status")).toContainText(staleNotice);
   await expect(page.getByRole("status")).toContainText("2026-12-17 12:15");
   await page.screenshot({ path: ".preview/frontend-smoke/news-stale-1280.png" });
+});
+
+test("notebook keeps the opening lab visible and each chapter independent", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockAiStatusOffline(page);
+  await page.goto("/learn/neural-networks", { waitUntil: "networkidle" });
+  const first = page.locator("#classification-demo");
+  const slider = first.getByRole("slider");
+  const result = first.getByRole("status").filter({ hasText: "分组进度" });
+  for (const item of [first.locator("canvas"), slider, result]) await expect(item).toBeInViewport({ ratio: 1 });
+  const angle = Number(await slider.inputValue());
+  const original = await result.textContent();
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveValue(String(angle + Number(await slider.getAttribute("step"))));
+  await expect(result).not.toHaveText(original);
+  const changed = await result.textContent();
+  const directory = page.getByRole("button", { name: "目录" });
+  const links = page.getByRole("navigation", { name: "本页目录" }).getByRole("link");
+  await directory.click();
+  await expect(directory).toHaveAttribute("aria-expanded", "true");
+  await expect(links).toHaveCount(15);
+  expect(await links.evaluateAll(items => items.every(a => a.getBoundingClientRect().height >= 44))).toBe(true);
+  await links.nth(6).click();
+  await expect(page).toHaveURL(/#bias$/);
+  await expect(directory).toHaveAttribute("aria-expanded", "false");
+  const bias = page.locator("#bias").getByRole("slider").last();
+  await bias.press("ArrowLeft");
+  await expect(bias).toHaveValue("-0.1");
+  await page.locator("#bias").getByRole("button", { name: "复位本节" }).click();
+  await expect(bias).toHaveValue("0");
+  await directory.click();
+  await links.first().click();
+  await expect(result).toHaveText(changed);
+  await first.getByRole("button", { name: "复位本节" }).click();
+  await expect(result).toHaveText(original);
+  await expect(slider).toHaveValue(String(angle));
+});
+
+test("notebook reveals the last chapter without moving the reading position", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await mockAiStatusOffline(page);
+  await page.goto("/learn/neural-networks", { waitUntil: "networkidle" });
+  const current = page.locator("#course-index a[aria-current]");
+  const position = await page.locator("#relu-learning").evaluate(section => {
+    window.scrollTo({ top: section.getBoundingClientRect().top + window.scrollY - 110, behavior: "instant" });
+    return window.scrollY;
+  });
+  await expect(current).toHaveAttribute("href", "#relu-learning");
+  await expect(current).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollY)).toBe(position);
+});
+
+test("notebook keeps quoted text and the experiment snapshot when opening mobile Q&A", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await mockAiStatusOffline(page);
+  let sent;
+  await page.route("**/api/ai/chat/stream", route => {
+    sent = route.request().postDataJSON().messages.at(-1).content;
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: 'event: delta\ndata: {"text":"测试"}\n\nevent: delta\ndata: {"text":"回复"}\n\nevent: done\ndata: {"model":"test","requestId":"test"}\n\n',
+    });
+  });
+  await page.goto("/learn/neural-networks#nonlinear-space", { waitUntil: "networkidle" });
+  const relu = page.locator("#nonlinear-space");
+  await relu.getByRole("button", { name: "把负半边压到 0" }).click();
+  const text = relu.locator("code").last();
+  await text.evaluate(el => window.getSelection().selectAllChildren(el));
+  const ask = page.getByRole("button", { name: "随页问答" });
+  await ask.click();
+  const panel = page.locator("[data-lesson-assistant]");
+  await expect(panel.locator("blockquote")).toHaveText(await text.textContent());
+  await panel.getByRole("button", { name: "把这一步的计算展开" }).click();
+  await panel.getByRole("textbox").press("Control+Enter");
+  await expect(panel.getByRole("log")).toContainText("测试回复");
+  const context = JSON.parse(sent.split("\n")[1]);
+  expect(context.chapterId).toBe("nonlinear-space");
+  expect(context.selectedText).toBe(await text.textContent());
+  expect(JSON.parse(context.experimentAtQuestionTime).calculation.operation).toBe("relu");
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeFocused();
+});
+
+test("hero classification progress carries into lesson 01, restores chapter progress, and supports bidirectional AI handoff", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockAiStatusOffline(page);
+
+  // 1. Solve homepage classification line (angle -> +45°) and click into chapter 01
+  await page.goto("/", { waitUntil: "networkidle" });
+  const stepPlus = page.getByRole("button", { name: "+15°" });
+  for (let i = 0; i < 7; i++) await stepPlus.click();
+  await expect(page.getByText("8/8 全部分开")).toBeVisible();
+  await page.getByRole("link", { name: "带着角度进第 01 节 ›" }).click();
+  await page.waitForURL("**/learn/neural-networks#classification-demo");
+
+  const first = page.locator("#classification-demo");
+  await expect(first.getByRole("status").filter({ hasText: "分组进度" })).toContainText("8/8");
+  await expect(first.getByText(/已带入你在首页完成的分类角度/)).toBeVisible();
+  await first.getByRole("button", { name: "复位本节" }).click();
+  await expect(first.getByRole("status").filter({ hasText: "分组进度" })).toContainText("3/8");
+
+  // 2. Scroll to chapter 07 (#bias) and interact -> revisit homepage shows #continue-learning pointing to #bias
+  await page.locator("#course-index").getByRole("link", { name: /让它平移：引入 b/ }).click();
+  await expect(page).toHaveURL(/#bias$/);
+  const biasSlider = page.locator("#bias").getByRole("slider").last();
+  await biasSlider.press("ArrowRight");
+  await page.waitForTimeout(260);
+
+  await page.goto("/", { waitUntil: "networkidle" });
+  const resumeSection = page.locator("#continue-learning");
+  await expect(resumeSection).toBeVisible();
+  await expect(resumeSection).toContainText("正在学习");
+  await expect(resumeSection).toContainText("第 07 节");
+  await expect(page.locator("[data-context-pill]")).toHaveAttribute("href", "/learn/neural-networks#bias");
+
+  // 3. Open AI workspace from lesson assistant -> shows return link back to the exact chapter
+  await page.goto("/learn/neural-networks#bias", { waitUntil: "networkidle" });
+  await page.locator("[data-lesson-assistant]").getByRole("button", { name: "深聊 ↗" }).click();
+  await page.waitForURL("**/ai");
+  const returnLink = page.getByRole("link", { name: /← 返回神经网络/ });
+  await expect(returnLink).toBeVisible();
+  await expect(returnLink).toHaveAttribute("href", "/learn/neural-networks#bias");
 });

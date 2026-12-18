@@ -8,6 +8,15 @@ import NetworkLab from './network-lab';
 import LessonAssistant from './lesson-assistant';
 import s from './notebook.module.css';
 import {coordinate,readCourse,samplesFor,trace} from '../../../lib/learning/geometry-course';
+import {
+  LEARNING_PROGRESS_EVENT,
+  formatLearningStatusLabel,
+  readLearningState,
+  recordCourseProgress,
+  recordModuleVisit,
+  resetLearningProgress,
+  type LearningModuleStatus,
+} from '../../../lib/ai-handoff';
 
 const chapters=[
  {id:'classification-demo',title:'先只绕中心转',checkpoint:'course-line',group:'01 / 先找到一条分类线'},
@@ -28,18 +37,98 @@ const chapters=[
 ];
 function Note({index,children}:{index:number;children:ReactNode}){
  const chapter=chapters[index];
- return <section className={s.note} id={chapter.id} data-note={index} data-checkpoint={chapter.checkpoint} aria-labelledby={`${chapter.id}-heading`}><h2 id={`${chapter.id}-heading`}><span>{String(index+1).padStart(2,'0')}</span>{chapter.title}</h2>{children}</section>;
+ return <section className={s.note} tabIndex={-1} id={chapter.id} data-note={index} data-checkpoint={chapter.checkpoint} aria-labelledby={`${chapter.id}-heading`}><h2 id={`${chapter.id}-heading`}><span>{String(index+1).padStart(2,'0')}</span>{chapter.title}</h2>{children}</section>;
 }
 function NotebookPage(){
  const article=useRef<HTMLElement>(null),flow=useLessonFlow();
  const [active,setActive]=useState(0),[selectedText,setSelectedText]=useState('');
  const [context,setContext]=useState<{id:string;title:string;text:string;snapshot?:unknown}>({id:chapters[0].id,title:chapters[0].title,text:'从中心旋转分类出发，推导正负分数与分数面；设计没有偏置的线性网络，遇到平移问题才引入 b，先学习，再遇到结构局限，最后引入 ReLU。'});
- const goToChapter=(event:React.MouseEvent<HTMLAnchorElement>,id:string)=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();event.stopPropagation();window.history.replaceState(window.history.state,'',`#${id}`);document.getElementById(id)?.scrollIntoView({behavior:'instant',block:'start'});};
+ const [panel,setPanel]=useState<'index'|'assistant'|null>(null);
+ const [courseStatus,setCourseStatus]=useState<LearningModuleStatus>('visited');
+ const [resumePrompt,setResumePrompt]=useState<{id:string;index:number;title:string}|null>(null);
+ const interactedRef=useRef(false);
+ const allowPersistRef=useRef(false);
+ const nav=useRef<HTMLElement>(null),toolbar=useRef<HTMLDivElement>(null);
+ const progress=`${String(active+1).padStart(2,'0')} / ${chapters.length}`;
+ const jumpToId=(id:string)=>{
+  allowPersistRef.current=true;
+  window.history.replaceState(window.history.state,'',`#${id}`);
+  setPanel(null);
+  const section=document.getElementById(id);
+  section?.scrollIntoView({behavior:'instant',block:'start'});
+  requestAnimationFrame(()=>section?.focus({preventScroll:true}));
+ };
+ const goToChapter=(event:React.MouseEvent<HTMLAnchorElement>,id:string)=>{
+  if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();event.stopPropagation();
+  jumpToId(id);
+ };
+ useEffect(()=>{
+  const state=recordModuleVisit('/learn/neural-networks');
+  const mod=state.modules['/learn/neural-networks'];
+  if(mod){
+   // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate course progress from localStorage once on mount
+   setCourseStatus(mod.status);
+   if(mod.interacted)interactedRef.current=true;
+   if(!window.location.hash&&mod.chapterId&&typeof mod.chapterIndex==='number'&&mod.chapterIndex>0){
+    setResumePrompt({id:mod.chapterId,index:mod.chapterIndex,title:mod.chapterTitle??chapters[mod.chapterIndex]?.title??'继续阅读'});
+   }
+  }
+  const syncStatus=()=>{
+   const latest=readLearningState().modules['/learn/neural-networks'];
+   setCourseStatus(latest?.status??'unstarted');
+  };
+  window.addEventListener(LEARNING_PROGRESS_EVENT,syncStatus);
+  return()=>window.removeEventListener(LEARNING_PROGRESS_EVENT,syncStatus);
+ },[]);
+ useEffect(()=>{
+  const list=nav.current;
+  if(!list)return;
+  // Only scroll the list. scrollIntoView would also move the reader's viewport.
+  const reveal=()=>{
+   const link=list.querySelector('[aria-current]');
+   if(!link||!list.clientHeight)return;
+   const row=link.getBoundingClientRect(),box=list.getBoundingClientRect();
+   const inset=4;
+   if(row.bottom>box.bottom-inset)list.scrollTop+=Math.ceil(row.bottom-box.bottom+inset);
+   else if(row.top<box.top+inset)list.scrollTop-=Math.ceil(box.top-row.top+inset);
+  };
+  reveal();
+  const observer=new ResizeObserver(reveal);
+  observer.observe(list);
+  return()=>observer.disconnect();
+ },[active,panel]);
+ useEffect(()=>{
+  if(!panel)return;
+  const desktop=window.matchMedia('(min-width: 951px)');
+  const close=()=>setPanel(null);
+  const escape=(event:KeyboardEvent)=>{
+   if(event.key!=='Escape')return;
+   close();
+   toolbar.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus({preventScroll:true});
+  };
+  desktop.addEventListener('change',close);
+  document.addEventListener('keydown',escape);
+  return()=>{desktop.removeEventListener('change',close);document.removeEventListener('keydown',escape);};
+ },[panel]);
  const questionSnapshot=()=>{const snapshot=flow.read(chapters[active].checkpoint),state=readCourse(snapshot);if(!state)return snapshot;const t=trace(state.model,state.input),isFoldDemo=chapters[active].id==='nonlinear-space',folded=article.current?.querySelector('[data-geometry-activity="relu"]')?.getAttribute('data-relu-folded')==='true';return {coordinates:'数学坐标；图中心为 (0,0)，范围 [-1,1]',input:state.input.map(coordinate),model:state.model.activation==='linear'?{activation:'linear',weights:state.model.linear.slice(0,2),...(active>=6?{bias:state.model.linear[2]}:{})}:state.model,calculation:isFoldDemo?{operation:folded?'relu':'linear-preview',a:t.a,displayedOutput:folded?t.h:t.a}:{score:t.s},samples:samplesFor(state).map(item=>({input:item.point.map(coordinate),label:item.label}))};};
  useEffect(()=>{
-  const root=article.current;if(!root)return;let scheduled=0,timer=0,lastActive=-1;
+  const root=article.current;if(!root)return;let scheduled=0,timer=0,interactionTimer=0,hashFrame=0,hashStopTimer=0,lastActive=-1;
+  const initialHash=window.location.hash.slice(1);
+  const hasValidInitialHash=Boolean(initialHash&&chapters.some(ch=>ch.id===initialHash));
+  let userMoved=false;
+  let hashObserver:ResizeObserver|null=null;
+  const stopHashAlign=()=>{
+   userMoved=true;
+   hashObserver?.disconnect();
+   hashObserver=null;
+   window.clearTimeout(hashStopTimer);
+  };
   const refresh=(forceContext=false)=>{
-   scheduled=0;const sections=Array.from(root.querySelectorAll<HTMLElement>('[data-note]')),line=Math.min(window.innerHeight*.3,220);let current=sections[0];
+   scheduled=0;
+   const sections=root.querySelectorAll<HTMLElement>('[data-note]');
+   const line=Math.max(parseFloat(getComputedStyle(sections[0]).scrollMarginTop)+1,Math.min(window.innerHeight*.3,220));
+   let current=sections[0];
    for(const section of sections){if(section.getBoundingClientRect().top<=line)current=section;else break;}if(!current)return;
    const index=Number(current.dataset.note),chapter=chapters[index];
    if(!forceContext&&index===lastActive)return;
@@ -48,19 +137,110 @@ function NotebookPage(){
    const next={id:chapter.id,title:chapter.title,text:current.innerText.slice(0,8000),snapshot:flow.read(chapter.checkpoint)};
    setContext(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);
   };
-  const schedule=()=>{if(!scheduled)scheduled=requestAnimationFrame(()=>refresh(false));};
+  const schedule=()=>{if(!hasValidInitialHash||userMoved)allowPersistRef.current=true;if(!scheduled)scheduled=requestAnimationFrame(()=>refresh(false));};
   const afterChange=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>refresh(true),120);};
-  const selection=()=>{const current=window.getSelection();if(!current||current.isCollapsed){setSelectedText('');return;}if(current.anchorNode&&current.focusNode&&root.contains(current.anchorNode)&&root.contains(current.focusNode))setSelectedText(current.toString().trim().slice(0,2000));};
+  const alignInitialHash=()=>{
+   if(!hasValidInitialHash||userMoved||window.location.hash.slice(1)!==initialHash)return;
+   const target=document.getElementById(initialHash);
+   if(!target)return;
+   target.scrollIntoView({behavior:'instant',block:'start'});
+   refresh(true);
+  };
+  if(hasValidInitialHash){
+   hashFrame=requestAnimationFrame(alignInitialHash);
+   if(typeof ResizeObserver!=='undefined'){
+    hashObserver=new ResizeObserver(alignInitialHash);
+    hashObserver.observe(root);
+   }
+   hashStopTimer=window.setTimeout(()=>{hashObserver?.disconnect();hashObserver=null;},2000);
+  }
+  const selection=()=>{
+   const current=window.getSelection();
+   if(!current||current.isCollapsed){
+    // Focusing the composer collapses the browser selection before Send.
+    if(!document.activeElement?.closest('#course-assistant,[aria-controls="course-assistant"]'))setSelectedText('');
+    return;
+   }
+   if(root.contains(current.anchorNode)&&root.contains(current.focusNode))setSelectedText(current.toString().trim().slice(0,2000));
+  };
   const message=(event:MessageEvent)=>{if(event.origin===location.origin&&event.data?.channel==='snn-lesson-network'&&event.data?.type==='snapshot')afterChange();};
-  refresh(true);window.addEventListener('scroll',schedule,{passive:true});window.addEventListener('resize',afterChange);window.addEventListener('message',message);root.addEventListener('input',afterChange);root.addEventListener('change',afterChange);root.addEventListener('click',afterChange);document.addEventListener('selectionchange',selection);
-  return()=>{cancelAnimationFrame(scheduled);clearTimeout(timer);window.removeEventListener('scroll',schedule);window.removeEventListener('resize',afterChange);window.removeEventListener('message',message);root.removeEventListener('input',afterChange);root.removeEventListener('change',afterChange);root.removeEventListener('click',afterChange);document.removeEventListener('selectionchange',selection);};
+  const interaction=()=>{
+   stopHashAlign();
+   interactedRef.current=true;
+   allowPersistRef.current=true;
+   window.clearTimeout(interactionTimer);
+   interactionTimer=window.setTimeout(()=>{
+    const ch=chapters[lastActive>=0?lastActive:0];
+    if(ch){
+     const next=recordCourseProgress({
+      chapterId:ch.id,
+      chapterIndex:lastActive>=0?lastActive:0,
+      chapterTitle:ch.title,
+      interacted:true,
+      completed:lastActive===chapters.length-1,
+     });
+     const mod=next.modules['/learn/neural-networks'];
+     if(mod)setCourseStatus(mod.status);
+    }
+   },0);
+   afterChange();
+  };
+  refresh(true);window.addEventListener('scroll',schedule,{passive:true});window.addEventListener('resize',afterChange);window.addEventListener('message',message);window.addEventListener('pointerdown',stopHashAlign,{passive:true});window.addEventListener('wheel',stopHashAlign,{passive:true});window.addEventListener('touchstart',stopHashAlign,{passive:true});window.addEventListener('keydown',stopHashAlign,{passive:true});root.addEventListener('input',interaction);root.addEventListener('change',interaction);root.addEventListener('snn-lesson-interaction',interaction);root.addEventListener('click',afterChange);document.addEventListener('selectionchange',selection);
+  return()=>{cancelAnimationFrame(scheduled);cancelAnimationFrame(hashFrame);clearTimeout(timer);clearTimeout(interactionTimer);clearTimeout(hashStopTimer);hashObserver?.disconnect();window.removeEventListener('scroll',schedule);window.removeEventListener('resize',afterChange);window.removeEventListener('message',message);window.removeEventListener('pointerdown',stopHashAlign);window.removeEventListener('wheel',stopHashAlign);window.removeEventListener('touchstart',stopHashAlign);window.removeEventListener('keydown',stopHashAlign);root.removeEventListener('input',interaction);root.removeEventListener('change',interaction);root.removeEventListener('snn-lesson-interaction',interaction);root.removeEventListener('click',afterChange);document.removeEventListener('selectionchange',selection);};
  },[flow]);
+ useEffect(()=>{
+  if(!allowPersistRef.current)return;
+  const chapter=chapters[active];
+  if(!chapter)return;
+  const timer=window.setTimeout(()=>{
+   const next=recordCourseProgress({
+    chapterId:chapter.id,
+    chapterIndex:active,
+    chapterTitle:chapter.title,
+    interacted:interactedRef.current,
+    completed:active===chapters.length-1&&interactedRef.current,
+   });
+   const mod=next.modules['/learn/neural-networks'];
+   if(mod)setCourseStatus(mod.status);
+  },180);
+  return()=>window.clearTimeout(timer);
+ },[active]);
  return <div className={s.notebook} data-notebook-desktop>
-  <aside className={s.navigation} aria-label="学习章节"><Link className={s.brand} href="/">SNN <span>/ 笔记</span></Link><div className={s.navBody}><p className={s.navTitle}>神经网络 · 从分类开始</p><nav aria-label="本页目录">{chapters.map((chapter,index)=><div key={chapter.id}>{chapter.group&&<p className={s.navGroup}>{chapter.group}</p>}<a href={`#${chapter.id}`} onClick={event=>goToChapter(event,chapter.id)} aria-current={active===index?'location':undefined}><span className={s.index}>{String(index+1).padStart(2,'0')}</span><span>{chapter.title}</span></a></div>)}</nav></div><p className={s.navFoot}>一页学习 · 就地操作<br/>阅读位置 {String(active+1).padStart(2,'0')} / {chapters.length}</p></aside>
-  <main className={s.article} ref={article}>
-   <header className={s.title}><span>SNN / 神经网络学习笔记</span><h1>从一条分类线，走到神经网络。</h1><p>先只给一条能绕中心旋转的线。<br/>遇到当前办法解决不了的问题，再增加一个新办法。</p><small>连续向下阅读，每段都有眼前能操作的例子。每节参数独立；复位只恢复本节的初始设置。</small></header>
+  <div className={s.mobileBar} ref={toolbar}>
+   <button type="button" aria-controls="course-index" aria-expanded={panel==='index'} onClick={()=>setPanel(panel==='index'?null:'index')}>
+    目录 <span aria-hidden="true">{panel==='index'?'▴':'▾'}</span>
+   </button>
+   <span>{progress}</span>
+   <button type="button" aria-controls="course-assistant" aria-expanded={panel==='assistant'} onClick={()=>setPanel(panel==='assistant'?null:'assistant')}>
+    {panel==='assistant'?'收起问答':'随页问答'} <span aria-hidden="true">{panel==='assistant'?'×':'↗'}</span>
+   </button>
+  </div>
+  <aside id="course-index" className={s.navigation} data-open={panel==='index'} aria-label="学习章节">
+   <p className={s.navTitle}>学习目录 · {chapters.length} 节</p>
+   <nav ref={nav} aria-label="本页目录">{chapters.map((chapter,index)=><div key={chapter.id}>
+    {chapter.group&&<p className={s.navGroup}>{chapter.group}</p>}
+    <a href={`#${chapter.id}`} onClick={event=>goToChapter(event,chapter.id)} aria-current={active===index?'location':undefined}>
+     <span className={s.index}>{String(index+1).padStart(2,'0')}</span><span>{chapter.title}</span>
+    </a>
+   </div>)}</nav>
+   <div className={s.navFoot}>
+    <span>{formatLearningStatusLabel(courseStatus)} · {progress}</span>
+    <button type="button" className={s.resetProgressBtn} onClick={()=>{resetLearningProgress();interactedRef.current=false;setResumePrompt(null);setCourseStatus('unstarted');}}>重置</button>
+   </div>
+  </aside>
+  <main className={s.article} ref={article} inert={panel!==null}>
+   <header className={s.title}><span>神经网络基础 / 互动笔记</span><h1>从一条分类线，走到神经网络。</h1><p>从分开两组点开始，看看神经网络怎样学习。</p></header>
+   {resumePrompt&&(
+    <div className={s.resumeBanner} role="status">
+     <span>上次读到：第 {String(resumePrompt.index+1).padStart(2,'0')} 节 · {resumePrompt.title}</span>
+     <div>
+      <button type="button" className={s.resumeGo} onClick={()=>{const target=resumePrompt.id;setResumePrompt(null);jumpToId(target);}}>继续阅读 →</button>
+      <button type="button" className={s.resumeDismiss} onClick={()=>setResumePrompt(null)}>留在这里</button>
+     </div>
+    </div>
+   )}
 
-   <Note index={0}><p>先试一个简单任务：红色 0 和绿色 1 是已知类别的点。只给你一条经过中心 (0, 0) 的直线；现在它不能平移，只能转动。能不能把两组点分到两边？</p><GeometryActivity kind="line" id="course-line"/><p className={s.observation}>这一组点只靠旋转就能分开。先记住你找到的这条线，不急着增加别的办法。</p></Note>
+   <Note index={0}><p className={s.task}>拖动直线，把红色 0 和绿色 1 分到两侧。<span>直线只能绕中心 (0, 0) 旋转。</span></p><GeometryActivity kind="line" id="course-line"/><p className={s.observation}>观察直线转动时，哪些点换了边？记住能把两组点分开的角度。</p></Note>
 
    <Note index={1}><p>线把点分开了，还缺一个约定：哪侧叫 1，哪侧叫 0？给两侧分别标上正、负，再规定“正 → 1，负 → 0”。翻转一次，看看边界和答案分别发生了什么。</p><GeometryActivity kind="sides" id="course-sides"/><p className={s.observation}>边界的位置没有变，分类答案却反过来了。分类规则需要同时表达边界与方向。</p></Note>
 
@@ -90,16 +270,29 @@ function NotebookPage(){
 
    <Note index={14}><p>最后再让数据调整参数。本节独立从尚未解好的初值开始，不带入前节手动接好的答案。数据还是刚才四个点，改变的是网络结构：现在可以调三个组合系数与输出偏置，以及 ReLU 前的两个权重和偏置，共 7 个参数。观察学习怎样同时调整折痕与两侧的面。</p><NetworkLab mode="learn-relu" id="course-relu-learning"/><p className={s.observation}>先判断结构能否表达任务需要的形状，再让学习去寻找参数。训练点分对以后，还要用新数据检验这套规则。</p></Note>
 
-   <footer className={s.footer}><p>只转动 → 加平移 → 手动找面 → 让数据学习 → 发现结构局限 → 加入 ReLU</p><span>每次增加一个新办法，都为了解决前一步实际遇到的问题。</span><div className={s.nextLab}><Link href="/play/rocket">下一课：02 / 火箭回收挑战 →</Link></div></footer>
+   <footer className={s.footer}>
+    <p>只转动 → 加平移 → 手动找面 → 让数据学习 → 发现结构局限 → 加入 ReLU</p>
+    <span>每次增加一个新办法，都为了解决前一步实际遇到的问题。</span>
+    <div className={s.nextLab}>
+     <button
+      type="button"
+      className={s.completeBtn}
+      onClick={()=>{
+       const lastChapter=chapters[chapters.length-1];
+       const next=recordCourseProgress({chapterId:lastChapter.id,chapterIndex:chapters.length-1,chapterTitle:lastChapter.title,interacted:true,completed:true});
+       setCourseStatus(next.modules['/learn/neural-networks']?.status??'completed');
+      }}
+     >
+      {courseStatus==='completed'?'✓ 已完成本课':'标记本课已完成'}
+     </button>
+     <Link href="/play/rocket">下一课：02 / 火箭回收挑战 →</Link>
+     <Link href="/learn">返回学习中心</Link>
+    </div>
+   </footer>
   </main>
-  <aside className={s.assistant} aria-label="笔记 AI 问答"><LessonAssistant context={context} selectedText={selectedText} getSnapshot={questionSnapshot}/></aside>
+  <aside id="course-assistant" data-open={panel==='assistant'} className={s.assistant} aria-label="笔记 AI 问答"><LessonAssistant context={context} selectedText={selectedText} getSnapshot={questionSnapshot}/></aside>
  </div>;
 }
 export default function Notebook(){
- const [assistantOpen,setAssistantOpen]=useState(false);
- return <LessonFlowProvider key="independent-causal-v4"><div className={s.courseShell} data-assistant-open={assistantOpen}>
-  <details className={s.mobileChapters}><summary>学习目录 / 神经网络 <span>展开 +</span></summary><nav aria-label="移动端学习章节">{chapters.map((chapter,index)=><a key={chapter.id} href={`#${chapter.id}`} onClick={event=>{event.preventDefault();window.history.replaceState(window.history.state,'',`#${chapter.id}`);document.getElementById(chapter.id)?.scrollIntoView({block:'start'});event.currentTarget.closest('details')?.removeAttribute('open');}}><span>{String(index+1).padStart(2,'0')}</span>{chapter.title}</a>)}</nav></details>
-  <NotebookPage/>
-  <button className={s.assistantToggle} aria-expanded={assistantOpen} onClick={()=>setAssistantOpen(!assistantOpen)}>{assistantOpen?'[ 收起问答 ↓ ]':'[ 随页问答 ↑ ]'}</button>
- </div></LessonFlowProvider>;
+ return <LessonFlowProvider key="independent-causal-v4"><NotebookPage/></LessonFlowProvider>;
 }

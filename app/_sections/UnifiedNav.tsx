@@ -2,17 +2,24 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {usePathname} from 'next/navigation';
 import {BRAND_LOGO} from '../../lib/site';
-import {markLabVisited} from '../../lib/ai-handoff';
+import {
+  LEARNING_PROGRESS_EVENT,
+  getResumeTarget,
+  readLearningState,
+  recordModuleVisit,
+  type LearningRoute,
+  type LearningState,
+} from '../../lib/ai-handoff';
 import IntentLink from './IntentLink';
 import s from './UnifiedNav.module.css';
 
 const QuickJumpModal=lazy(()=>import('./QuickJumpModal'));
 
 const links=[
- ['/news','资讯'],
- ['/learn/neural-networks','学习'],
+ ['/learn','学习'],
  ['/play/rocket','实验'],
- ['/ai','工作台'],
+ ['/ai','SNN AI'],
+ ['/news','资讯'],
 ];
 
 const labs=[
@@ -22,18 +29,11 @@ const labs=[
  ['/play/rocket/train','04 怎样学习'],
 ];
 
-const LAB_RESUME_LABELS:Record<string,string>={
- '/learn/neural-networks':'01 神经网络笔记',
- '/play/rocket':'02 火箭回收',
- '/play/rocket/explain':'03 火箭推理',
- '/play/rocket/train':'04 网络训练',
-};
-
 export function Nav(){
  const path=(usePathname()||'/').replace(/\/$/,'')||'/';
  const lab=path.startsWith('/learn/neural-networks')||path.startsWith('/play/rocket');
  const shell=useRef<HTMLElement>(null),menu=useRef<HTMLDetailsElement>(null),labBarRef=useRef<HTMLDivElement>(null),userScrolledLabRef=useRef(false),lastLabPathRef=useRef(path);
- const [visitedLabs,setVisitedLabs]=useState<string[]>([]);
+ const [learningState,setLearningState]=useState<LearningState|null>(null);
  const [quickOpen,setQuickOpen]=useState(false);
 
  const closeMenu=()=>{if(menu.current)menu.current.open=false;};
@@ -54,8 +54,15 @@ export function Nav(){
  },[]);
 
  useEffect(()=>{
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- sync visited labs with localStorage on route change
-  setVisitedLabs(markLabVisited(path));
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- sync learning state with localStorage on route change
+  setLearningState(recordModuleVisit(path));
+  const sync=()=>setLearningState(readLearningState());
+  window.addEventListener(LEARNING_PROGRESS_EVENT,sync);
+  window.addEventListener('storage',sync);
+  return()=>{
+   window.removeEventListener(LEARNING_PROGRESS_EVENT,sync);
+   window.removeEventListener('storage',sync);
+  };
  },[path]);
 
  useEffect(()=>{
@@ -102,7 +109,7 @@ export function Nav(){
    container.removeEventListener('touchstart',cancelReveal);
    container.removeEventListener('wheel',cancelReveal);
   };
- },[lab,path,visitedLabs]);
+ },[lab,path,learningState]);
 
  useEffect(()=>{
   const outside=(e:PointerEvent)=>{if(menu.current?.open && e.target instanceof Node && !shell.current?.contains(e.target))closeMenu();};
@@ -141,11 +148,12 @@ export function Nav(){
 
  if(path.startsWith('/design/calibrated-sheet'))return null;
 
- const isMember=visitedLabs.length>0;
- const latestLab=isMember?visitedLabs[visitedLabs.length-1]:'/join/interview';
- const contextLabel=isMember?`继续：${LAB_RESUME_LABELS[latestLab]??'实验'}`:'参加入社笔试';
- const isMainLinkActive=(href:string)=>href==='/learn/neural-networks'
-  ?path.startsWith('/learn/')
+ const resume=learningState?getResumeTarget(learningState):null;
+ const isMember=Boolean(resume);
+ const latestLab=resume?resume.href:'/learn/neural-networks';
+ const contextLabel=resume?resume.navLabel:'开始学习';
+ const isMainLinkActive=(href:string)=>href==='/learn'
+  ?path==='/learn'||path.startsWith('/learn/')
   :href==='/play/rocket'
    ?path.startsWith('/play/rocket')
    :path===href;
@@ -155,7 +163,7 @@ export function Nav(){
   <div className={s.bar}>
    <IntentLink className={s.brand} href="/" aria-label="SNN 首页">
     <img src={BRAND_LOGO.src} alt="" width="32" height="32"/>
-    <span><b>SNN</b><small>Smart Neural Network</small></span>
+    <span><b>SNN</b><small>AI Learning &amp; Lab</small></span>
    </IntentLink>
 
    <details className={s.mobileMenu} ref={menu} suppressHydrationWarning>
@@ -167,7 +175,7 @@ export function Nav(){
      const active=isMainLinkActive(href);
      return <IntentLink href={href} key={href} aria-current={active?'page':undefined} onClick={closeMenu}>{label}</IntentLink>;
     })}
-    <IntentLink href={latestLab} className={s.mobileExtra} aria-current={!hasActiveMainLink&&path===latestLab?'page':undefined} onClick={closeMenu}>{contextLabel}</IntentLink>
+    <IntentLink href={latestLab} className={s.mobileExtra} aria-current={!hasActiveMainLink&&path===latestLab.split('#')[0]?'page':undefined} onClick={closeMenu}>{contextLabel}</IntentLink>
    </nav>
 
    <div className={s.rightGroup}>
@@ -178,7 +186,7 @@ export function Nav(){
     </button>
 
     <IntentLink href={latestLab} className={s.contextPill} data-context-pill data-member={isMember?'true':'false'}>
-     {isMember&&<span className={s.contextDot} aria-hidden="true"/>}
+     {isMember&&<span className={s.contextDot} data-status={resume?.status} aria-hidden="true"/>}
      <span>{contextLabel}</span>
     </IntentLink>
    </div>
@@ -189,9 +197,12 @@ export function Nav(){
    const stepIndex=labs.findIndex(([href])=>href===normalizedLabPath);
    const nextStep=stepIndex>=0&&stepIndex<labs.length-1?labs[stepIndex+1]:null;
    return <div ref={labBarRef} className={s.labBar}>
-    <span className={s.labLabel}>学习路径 {stepIndex>=0?`0${stepIndex+1}/0${labs.length}`:'01–04'}</span>
+    <IntentLink href="/learn" className={s.labLabel}>学习中心 · {stepIndex>=0?`0${stepIndex+1}/0${labs.length}`:'路径'}</IntentLink>
     <nav aria-label="学习实验导航">
-     {labs.map(([href,label])=><IntentLink key={href} href={href} data-visited={visitedLabs.includes(href)||undefined} aria-current={normalizedLabPath===href?'page':undefined}>{label}</IntentLink>)}
+     {labs.map(([href,label])=>{
+      const modStatus=learningState?.modules[href as LearningRoute]?.status;
+      return <IntentLink key={href} href={href} data-visited={modStatus?'true':undefined} data-progress={modStatus} aria-current={normalizedLabPath===href?'page':undefined}>{label}</IntentLink>;
+     })}
     </nav>
     {nextStep&&<IntentLink href={nextStep[0]} className={s.labNext}>下一步：{nextStep[1].slice(3)} →</IntentLink>}
    </div>;

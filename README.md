@@ -1,24 +1,25 @@
-# SNN · Smart Neural Network
+# SNN · Interactive AI Learning & Lab
 
-**一起学习，一起把想法做出来。**
+**从一条线，看见智能。**
 
-SNN 是面向人工智能、机器人与智能系统的学生科技社团。我们一起听分享、学工具、组队实践，把课堂之外的想法变成真正能运行的作品。
+SNN（Smart Neural Network）起源于面向人工智能、机器人与智能系统的学生科技社团，现已发展为集交互式 AI 学习、实时可视化实验与 AI 辅助教学于一体的公开平台，并保留社团实践活动与招新入口。
 
-这个仓库包含 SNN 网站、科技资讯精选、神经网络交互课程、火箭回收交互实验、SNN AI 工作台、入社笔试系统，以及配套的 AI Node 和 Cloudflare 网关服务。
+这个仓库包含 SNN 网站、学习中心、神经网络交互课程、火箭回收强化学习实验、科技资讯精选、SNN AI 工作台、入社笔试系统，以及配套的 AI Node 和 Cloudflare 网关服务。
 
-[网站](https://snnai.cn/) · [科技资讯](https://snnai.cn/news) · [神经网络笔记](https://snnai.cn/learn/neural-networks) · [火箭实验](https://snnai.cn/play/rocket) · [SNN AI](https://snnai.cn/ai) · [入社笔试](https://snnai.cn/join/interview)
+[网站](https://snnai.cn/) · [学习中心](https://snnai.cn/learn) · [神经网络笔记](https://snnai.cn/learn/neural-networks) · [火箭实验](https://snnai.cn/play/rocket) · [SNN AI](https://snnai.cn/ai) · [科技资讯](https://snnai.cn/news) · [入社笔试](https://snnai.cn/join/interview)
 
 ## 在这里探索什么
 
 | 页面 | 路径 | 内容 |
 | --- | --- | --- |
-| 首页 | `/` | 交互式线性分类边界首屏、最新科技资讯精选、火箭与 AI 现场、社团日常与加入方式 |
-| 科技资讯 | `/news` | 精选中文科技订阅，按 AI、机器人、芯片与开发工具筛选 |
+| 首页 | `/` | 交互式线性分类边界首屏、继续学习、精选实验、学习路径、SNN AI、科技资讯与社团入口 |
+| 学习中心 | `/learn` | 课程目标、前置知识、四步学习路径进度总览与课堂演示切入点 |
 | 神经网络笔记 | `/learn/neural-networks` | 交互式几何分类与 ReLU 课程（含归档完整长文 `/learn/neural-networks/archive`） |
-| 回收挑战 | `/play/rocket` | 控制连续油门，与 Energy PPO 策略同场完成火箭回收 |
+| 回收挑战 | `/play/rocket` | 控制连续油门，与 Energy PPO 策略同场完成火箭回收并获得复盘诊断 |
 | 怎样推理 | `/play/rocket/explain` | 查看输入、128 神经元计算和油门输出，支持回放与对象选择 |
 | 怎样学习 | `/play/rocket/train` | 探索真实 PPO 训练记录、权重变化，以及可交互的简化教学实验 |
-| SNN AI | `/ai` | 对话、深度思考、联网搜索及 Agent 文件工作区，按服务能力开放 |
+| SNN AI | `/ai` | 对话、深度思考、联网搜索及 Agent 文件工作区，支持带着课程/实验快照提问并返回 |
+| 科技资讯 | `/news` | 精选中文科技订阅，按 AI、机器人、芯片与开发工具筛选并联动延伸学习 |
 | 入社笔试 | `/join/interview` | 社团招新笔试作答、成绩查询（`/join/interview/result`）与负责人阅卷后台（`/join/interview/review`） |
 
 ### 科技资讯

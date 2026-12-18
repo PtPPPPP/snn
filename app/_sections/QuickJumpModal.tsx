@@ -4,13 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import s from './QuickJumpModal.module.css';
 
 const QUICK_JUMP_ITEMS = [
-  { group: '前沿资讯', title: '科技资讯 · AI / 机器人 / 芯片速览', href: '/news', meta: '/news' },
-  { group: '核心实验', title: '神经网络学习笔记（15 节交互长文）', href: '/learn/neural-networks', meta: '/learn/neural-networks' },
-  { group: '核心实验', title: '火箭回收 · 人机同场挑战', href: '/play/rocket', meta: '/play/rocket' },
-  { group: '核心实验', title: '火箭推理 · Energy PPO 神经激活', href: '/play/rocket/explain', meta: '/play/rocket/explain' },
-  { group: '核心实验', title: '火箭训练 · Actor-Critic 梯度更新', href: '/play/rocket/train', meta: '/play/rocket/train' },
-  { group: '工作台', title: 'SNN AI · 对话与代码工作台', href: '/ai', meta: '/ai' },
-  { group: '社团与招新', title: '参加 SNN 入社笔试', href: '/join/interview', meta: '/join/interview' },
+  { group: '学习体系', title: '学习中心 · 课程与实验完整路径', href: '/learn', meta: '/learn' },
+  { group: '交互课程', title: '01 神经网络基础（15 节交互长文）', href: '/learn/neural-networks', meta: '/learn/neural-networks' },
+  { group: '交互课程', title: '第 06 课 · 为什么只靠旋转不够：引入偏置 b', href: '/learn/neural-networks#center-limit', meta: '#center-limit' },
+  { group: '交互课程', title: '第 13 课 · ReLU 与非线性折叠空间', href: '/learn/neural-networks#nonlinear-space', meta: '#nonlinear-space' },
+  { group: '交互实验', title: '02 火箭回收 · 连续油门控制挑战 Energy PPO', href: '/play/rocket', meta: '/play/rocket' },
+  { group: '交互实验', title: '03 火箭推理 · 128 神经元实时计算拆解', href: '/play/rocket/explain', meta: '/play/rocket/explain' },
+  { group: '交互实验', title: '04 火箭训练 · PPO 50 轮梯度与权重更新', href: '/play/rocket/train', meta: '/play/rocket/train' },
+  { group: 'AI 导师与工作台', title: 'SNN AI · 学习问答与文件工作区', href: '/ai', meta: '/ai' },
+  { group: '科技资讯', title: '科技资讯 · AI / 机器人 / 芯片 / 开发工具', href: '/news', meta: '/news' },
+  { group: '关于 SNN 与社团', title: '社团招新与线上入社笔试', href: '/join/interview', meta: '/join/interview' },
 ];
 
 function collectFocusable(container: HTMLElement): HTMLElement[] {

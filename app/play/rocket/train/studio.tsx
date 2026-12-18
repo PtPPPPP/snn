@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from '../../../_sections/IntentLink';
 import { loadPPORecord, traceNormalized, type PPORecord } from '../../../../lib/rocket/ppo-record';
+import { recordLabProgress, recordModuleVisit } from '../../../../lib/ai-handoff';
 import StudioNetwork from './studio-network';
 import UpdatePlayground from './update-playground';
 import RocketTutor, {type TutorSnapshot} from '../explain/rocket-tutor';
@@ -35,6 +36,7 @@ function Studio({data}:{data:PPORecord}) {
   const [selected,setSelected]=useState<Cell>({layer:1,row:63,col:63}),[sampleIndex,setSampleIndex]=useState(0);
   const [focused,setFocused]=useState(false),[lossSelected,setLossSelected]=useState(false);
   const [askSnapshot,setAskSnapshot]=useState<TutorSnapshot|null>(null);
+  useEffect(()=>{recordModuleVisit('/play/rocket/train');},[]);
   const elapsed=useRef(0),initialHold=useRef(0),duration=data.rounds.length*12;
   useEffect(()=>{if(!playing)return;let id=0,last=0;const tick=(now:number)=>{const dt=last?Math.min(.06,(now-last)/1000):0;last=now;if(!document.hidden){if(initialHold.current>0)initialHold.current-=dt;else{const value=elapsed.current+dt*speed;elapsed.current=value>=duration?0:value;if(value>=duration)initialHold.current=.8;setTime(elapsed.current);}}id=requestAnimationFrame(tick);};id=requestAnimationFrame(tick);return()=>cancelAnimationFrame(id);},[playing,speed,duration]);
   const state=playback(time,data.rounds.length),round=data.rounds[state.round],before=data.models[state.round],after=data.models[state.round+1],sample=round.samples[Math.min(sampleIndex,round.samples.length-1)];
@@ -57,10 +59,10 @@ function Studio({data}:{data:PPORecord}) {
   const lensRows=layer===2?1:3,lensCols=5,rowStart=layer===2?0:Math.max(0,Math.min(125,row-1)),colStart=Math.max(0,Math.min((layer===0?7:128)-5,col-2));
   const tutorSnapshot:TutorSnapshot={time,timeLabel:`第 ${state.round+1} 轮 · ${['前向计算','反向传播','权重更新'][state.phase]}`,selection:lossSelected?'飞行反馈 / 策略损失':`${names[layer]} · 权重 [${row+1}, ${col+1}]`,context:JSON.stringify({experiment:'PPO training replay',model:'7-128-128-1',round:state.round+1,totalRounds:data.rounds.length,phase:['forward','backward','update'][state.phase],playbackOnly:true,selection:lossSelected?{kind:'policyLoss'}:{kind:'weight',layer:layer+1,row:row+1,col:col+1},policyLoss:round.policyLoss,steps:round.steps,sample:{index:sample.index,inputs:sample.inputs,action:sample.action,advantage:sample.advantage,return:sample.return},weight:lossSelected?null:{before:old,after:next,change:delta,displayed:old+delta*blend,batchInitialGradient:round.gradient[layer].weight[row][col],sampleGradient,neuronGradient,activationFactor,forwardInput:input,downstreamTerms:terms},training:data.config,source:data.source,explanation:'连线显示反传贡献，非最终 Adam 改变量分摊。扫描仅为教学演示；没有完整飞行轨迹或成功率数据。'})};
   function seek(value:number){elapsed.current=Math.max(0,Math.min(duration,value));initialHold.current=0;setTime(elapsed.current);setPlaying(false);}
-  function stepPhase(direction:-1|1){seek(phaseStep(time,direction,data.rounds.length));}
-  function select(cell:Cell){setSelected(cell);setFocused(true);setLossSelected(false);}
+  function stepPhase(direction:-1|1){const target=phaseStep(time,direction,data.rounds.length);seek(target);recordLabProgress('/play/rocket/train',{status:target>=duration?'completed':'in_progress',summary:`正在观察第 ${playback(target,data.rounds.length).round+1} 轮 PPO 训练记录`});}
+  function select(cell:Cell){setSelected(cell);setFocused(true);setLossSelected(false);recordLabProgress('/play/rocket/train',{status:'in_progress',summary:`检查 ${names[cell.layer]} 权重 [${cell.row+1}, ${cell.col+1}]`});}
   return <main className={s.studio} data-training-studio>
-    <header className={s.heading}><div><span className={s.eyebrow}>LEARNING / 03</span><h1>一次反馈，怎样改变网络。</h1></div><p>50 轮真实 PPO 记录<span>7 → 128 → 128 → 1</span></p></header>
+    <header className={s.heading}><div><span className={s.eyebrow}>实验 04 · 50 轮 PPO 训练记录回放（非实时训练）</span><h1>一次反馈，怎样改变网络。</h1></div><p>50 轮真实 PPO 记录<span>7 → 128 → 128 → 1</span></p></header>
     <p className={s.learningGuide}><b>本页目标</b> 看训练反馈怎样经过前向计算、反向求梯度，逐层形成权重更新。<span>播放看完整记录；用“上一步 / 下一步”逐阶段观察，点热图读数值。主图是训练记录回放，不是现场训练。</span></p>
     <UpdatePlayground/>
     <div className={s.workspace}>

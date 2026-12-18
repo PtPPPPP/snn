@@ -169,8 +169,11 @@
 .startButton { border-radius: var(--radius-2); background: var(--control-fill); border-color: var(--control-fill); color: var(--control-ink); }
 .page .startButton:hover:not(:disabled) { background: var(--control-hover); border-color: var(--control-hover); color: var(--control-ink); }
 .debrief { border-top: 1px solid var(--flight-line); border-left: 2px solid var(--accent); padding: calc(var(--snn-block-step) * 2) calc(var(--snn-inline-step) * 4); background: var(--flight-wash); color: var(--flight-ink); border-radius: 0; }
-.debrief strong { font-weight: 400; }
+.debrief strong { font-weight: 600; }
 .debrief p { color: var(--text-secondary); line-height: var(--snn-leading); }
+.debriefActions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.debriefActions a, .debriefActions button { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: var(--radius-1); background: var(--surface-1); color: var(--accent-text); font: inherit; font-size: var(--snn-type-meta); font-weight: 500; cursor: pointer; }
+.debriefActions a:hover, .debriefActions button:hover { background: var(--surface-2); border-color: var(--accent); }
 .footer { border-color: var(--flight-line); color: var(--flight-muted); line-height: var(--snn-leading); }
 @media (prefers-reduced-motion: reduce) { .page button { transition: none; } }
 

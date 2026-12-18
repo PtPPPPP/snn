@@ -12,20 +12,21 @@ test('all public pages remain usable across phone tablet desktop', async () => {
       for (const [width, height] of sizes) {
         const p = await browser.newPage({ viewport: { width, height } });
         await p.route('**/api/ai/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ online: false, status: 'offline' }) }));
-        for (const route of ['/', '/news', '/ai', '/play/rocket', '/play/rocket/explain', '/play/rocket/train']) {
-          await p.goto(baseUrl + route, { waitUntil: 'load' });
+        for (const route of ['/', '/learn', '/news', '/ai', '/play/rocket', '/play/rocket/explain', '/play/rocket/train']) {
+          await p.goto(baseUrl + route, { waitUntil: 'networkidle' });
           await p.locator('main').waitFor();
           if (route === '/') {
             const menu = p.locator('header[data-site-shell] details summary');
             if (await menu.isVisible()) {
               await menu.click();
-              await p.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '工作台', exact: true }).waitFor();
+              await p.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: 'SNN AI', exact: true }).waitFor();
               await p.keyboard.press('Escape');
               assert.equal(await p.locator('header[data-site-shell] details').evaluate((el) => el.open), false);
             }
           }
           if (route === '/ai') {
             await p.locator('#ai-message').waitFor();
+            await p.waitForFunction(() => typeof window.__VINEXT_HYDRATED_AT === 'number');
             await p.locator('#ai-message').fill('长消息测试 '.repeat(40));
             const rect = await p.locator('form').boundingBox();
             assert.ok(rect.y + rect.height <= height + 1);

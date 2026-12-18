@@ -63,6 +63,7 @@ async function ensureTheme(page, theme) {
 
 const SCENES = [
   { route: "/", name: "home", ready: async (page) => expect(page.getByRole("heading", { level: 1, name: /从一条线，/ })).toBeVisible() },
+  { route: "/learn", name: "learn-center", ready: async (page) => expect(page.getByRole("heading", { level: 1, name: /从几何直觉走进智能控制/ })).toBeVisible() },
   { route: "/learn/neural-networks", name: "learn", ready: async (page) => expect(page.getByRole("heading", { level: 1, name: /从一条分类线/ })).toBeVisible() },
   { route: "/play/rocket", name: "rocket", ready: async (page) => expect(page.getByRole("button", { name: "开始回收" })).toBeVisible() },
   { route: "/play/rocket/explain", name: "explain", ready: async (page) => expect(page.getByLabel("飞行进度")).toBeVisible() },
@@ -302,12 +303,15 @@ test("320px mobile nav keeps a single aria-current across lab, learning, and fir
   await expect(mainNav.locator('a[aria-current="page"]')).toHaveCount(1);
   await expect(mainNav.locator('a[aria-current="page"]').first()).toHaveText("学习");
 
-  // 5. Never-visited lab user directly visiting /join/interview -> single aria-current on 参加入社笔试
-  await page.evaluate(() => localStorage.removeItem("snn-learning-progress-v1"));
+  // 5. Never-visited lab user directly visiting /join/interview -> single aria-current on 开始学习
+  await page.evaluate(() => {
+    localStorage.removeItem("snn-learning-progress-v1");
+    localStorage.removeItem("snn-learning-state-v2");
+  });
   await page.goto("/join/interview", { waitUntil: "networkidle" });
   await page.locator("header[data-site-shell] details summary").click();
-  await expect(mainNav.locator('a[aria-current="page"]')).toHaveCount(1);
-  await expect(mainNav.locator('a[aria-current="page"]').first()).toHaveText("参加入社笔试");
+  await expect(mainNav.locator('a[aria-current="page"]')).toHaveCount(0);
+  await expect(mainNav.getByRole("link", { name: "开始学习" })).toBeVisible();
 });
 
 test("desktop 1440px outer frame left edges align and explain page has semantic h1", async ({ page }) => {
@@ -323,6 +327,10 @@ test("desktop 1440px outer frame left edges align and explain page has semantic 
   await page.goto("/news", { waitUntil: "networkidle" });
   const newsLeft = await page.locator("main h1").evaluate((el) => Math.round(el.getBoundingClientRect().left));
   expect(Math.abs(newsLeft - brandLeft)).toBeLessThanOrEqual(2);
+
+  await page.goto("/learn", { waitUntil: "networkidle" });
+  const learnLeft = await page.locator("main h1").evaluate((el) => Math.round(el.getBoundingClientRect().left));
+  expect(Math.abs(learnLeft - brandLeft)).toBeLessThanOrEqual(2);
 
   await page.goto("/join/interview", { waitUntil: "networkidle" });
   const interviewLeft = await page.locator("main h1").evaluate((el) => Math.round(el.getBoundingClientRect().left));

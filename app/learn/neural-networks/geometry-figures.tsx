@@ -7,8 +7,8 @@ import s from './geometry-course.module.css';
 function palette(){
  const dark=typeof document!=='undefined'&&document.documentElement.dataset.theme==='dark';
  return dark
-  ? {RED:'#FF5F65',GREEN:'#79FF8B',WHITE:'#E8E8E2',DIM:'#62625e',FAINT:'#383835'}
-  : {RED:'#c23942',GREEN:'#237a4b',WHITE:'#202630',DIM:'#606b7b',FAINT:'#bcc5d1'};
+  ? {RED:'#FF5F65',GREEN:'#79FF8B',WHITE:'#E8E8E2',DIM:'#b8bac5',FAINT:'#585960'}
+  : {RED:'#c23942',GREEN:'#237a4b',WHITE:'#202630',DIM:'#515c6c',FAINT:'#bcc5d1'};
 }
 function useCanvas(draw:(ctx:CanvasRenderingContext2D,width:number,height:number)=>void){
  const canvas=useRef<HTMLCanvasElement>(null),paint=useRef(draw),near=useRef(false),frame=useRef(0);
@@ -33,8 +33,8 @@ export function PointField({model,input,data,onPick,onLine,sides=false,unoriente
   for(const {point,label} of data){const [x,y]=xy(point);ctx.fillStyle=label?GREEN:RED;ctx.font='bold 13px "Courier New", monospace';ctx.fillText(String(label),x,y);}ctx.font='11px "Courier New", monospace';
   if(onLine){const [x,y]=xy([.5,.5]);ctx.fillStyle=WHITE;ctx.fillText('+',x,y);}
   if(!onLine&&selected){const [x,y]=xy(input);ctx.fillStyle=WHITE;ctx.font='bold 14px "Courier New", monospace';ctx.fillText('@',x,y);}
-  ctx.fillStyle=DIM;ctx.font='10px "Courier New", monospace';ctx.fillText('x₂',left-15,top);ctx.fillText('x₁',left+w,top+h+18);ctx.fillText('−1',left-12,top+h);ctx.fillText('1',left-12,top);ctx.fillText('0',left+w/2,top+h/2+12);
-  if(unoriented){ctx.fillText('只看两组是否分处两侧',width/2,height-5);}
+  ctx.fillStyle=DIM;ctx.font='12px "Courier New", monospace';ctx.fillText('x₂',left+4,top-11);ctx.fillText('x₁',left+w,top+h+15);ctx.fillText('−1',left-12,top+h);ctx.fillText('1',left-12,top);ctx.fillText('0',left+w/2,top+h/2+12);
+  if(unoriented){ctx.fillText('只看两组是否分处两侧',width/2,height-10);}
  });
  const locate=(event:PointerEvent<HTMLCanvasElement>):Point=>{const box=event.currentTarget.getBoundingClientRect();return [snap((event.clientX-box.left-30)/(box.width-55)),snap(1-(event.clientY-box.top-20)/(box.height-45))];};
  return <canvas ref={canvas} className={s.field} role="img" aria-label={onLine?'分类任务：直线只能绕中心旋转，不能平移；也可使用图旁旋转控件':'离散坐标平面：点选字符格，@表示当前点；旁边坐标控件可用键盘操作'} onPointerDown={event=>{dragging.current=true;event.currentTarget.setPointerCapture(event.pointerId);(onLine??onPick)(locate(event));}} onPointerMove={event=>{if(dragging.current)(onLine??onPick)(locate(event));}} onPointerUp={()=>dragging.current=false} onPointerCancel={()=>dragging.current=false}/>;
@@ -51,15 +51,24 @@ export function ScoreSurface({model,input,onPick,count=81,hidden=false,neutral=f
   const project=(x:number,y:number,z:number)=>{const a=coordinate(x)*Math.cos(camera.yaw)-coordinate(y)*Math.sin(camera.yaw),b=coordinate(x)*Math.sin(camera.yaw)+coordinate(y)*Math.cos(camera.yaw);return {x:cx+a*scale,y:cy+b*Math.sin(camera.pitch)*scale-z*Math.cos(camera.pitch)*scale*.7,depth:b*Math.cos(camera.pitch)+z*.7*Math.sin(camera.pitch)};};
   ctx.fillStyle=FAINT;for(const p of grid){const q=project(p[0],p[1],0);ctx.fillText('.',q.x,q.y);}
   const segments:[number[],number[],string][]=[[[.5,.5,0],[1.1,.5,0],'x₁'],[[.5,.5,0],[.5,1.1,0],'x₂'],[[.5,.5,-amplitude],[.5,.5,amplitude],'s']];
-  for(const [a,b,label] of segments){ctx.fillStyle=DIM;for(let i=0;i<21;i++){const t=i/20,q=project(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t);ctx.fillText(i%2?':':'.',q.x,q.y);}const end=project(b[0],b[1],b[2]);ctx.fillStyle=WHITE;ctx.fillText(label==='s'?(axisLabel??(hidden?'h':'s')):label,end.x+8,end.y-8);}
+  for(const [a,b] of segments){ctx.fillStyle=DIM;for(let i=0;i<21;i++){const t=i/20,q=project(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t);ctx.fillText(i%2?':':'.',q.x,q.y);}}
   hits.current=[];
   const points=grid.slice(0,count).map(point=>({point,value:value(point),...project(point[0],point[1],value(point))})).sort((a,b)=>a.depth-b.depth);
   for(const q of points){ctx.fillStyle=hidden||neutral?WHITE:q.value>=0?GREEN:RED;ctx.globalAlpha=samples.length?.3:1;ctx.font=`${Math.max(5,Math.min(11,scale*.23))}px "Courier New", monospace`;ctx.fillText(hidden?(q.value===0?'.':'#'):neutral?'#':q.value>=0?'1':'0',q.x,q.y);hits.current.push({x:q.x,y:q.y,point:q.point});}ctx.globalAlpha=1;
+  // Keep axis labels readable over the dense grid, including the folded plane.
+  ctx.font='bold 12px "Courier New", monospace';
+  ctx.fillStyle=WHITE;
+  for(const [,b,label] of segments){
+   const end=project(b[0],b[1],b[2]);
+   const x=Math.min(width-12,Math.max(12,end.x+10)),y=Math.min(height-10,Math.max(10,end.y-10));
+   ctx.clearRect(x-9,y-7,18,14);
+   ctx.fillText(label==='s'?(axisLabel??(hidden?'h':'s')):label,x,y);
+  }
   for(const item of samples){const q=project(item.point[0],item.point[1],value(item.point));ctx.fillStyle=item.label?GREEN:RED;ctx.font='bold 13px "Courier New", monospace';ctx.fillText(String(item.label),q.x,q.y);hits.current.push({x:q.x,y:q.y,point:item.point});}
   const index=grid.findIndex(p=>p[0]===input[0]&&p[1]===input[1]);if(showSelection&&((index<count&&index>=0)||samples.some(p=>p.point[0]===input[0]&&p.point[1]===input[1]))){const q=project(input[0],input[1],value(input));ctx.fillStyle=WHITE;ctx.font='bold 14px "Courier New", monospace';ctx.fillText('@',q.x,q.y);}
-  ctx.fillStyle=DIM;ctx.font='10px "Courier New", monospace';ctx.textAlign='left';ctx.fillText(`${axisLabel??(hidden?'h':'s')} 范围 ${hidden?'0':'−'+fmt(amplitude)} … ${fmt(amplitude)}`,8,height-8);ctx.textAlign='center';
+  ctx.fillStyle=DIM;ctx.font='12px "Courier New", monospace';ctx.textAlign='left';ctx.fillText(`${axisLabel??(hidden?'h':'s')} 范围 ${hidden?'0':'−'+fmt(amplitude)} … ${fmt(amplitude)}`,8,height-8);ctx.textAlign='center';
  });
- return <div><canvas ref={canvas} className={s.surface} role="img" aria-label={`${hidden?'ReLU 折面':'三维分数面'}，已显示 ${count} / 81 个离散分数；拖动旋转，点击分数点重新选点`} onPointerDown={event=>{drag.current={x:event.clientX,y:event.clientY,distance:0};event.currentTarget.setPointerCapture(event.pointerId);}} onPointerMove={event=>{if(!drag.current)return;const dx=event.clientX-drag.current.x,dy=event.clientY-drag.current.y;drag.current.distance+=Math.abs(dx)+Math.abs(dy);drag.current.x=event.clientX;drag.current.y=event.clientY;setCamera(old=>({yaw:old.yaw+dx*.008,pitch:Math.max(.2,Math.min(1.35,old.pitch+dy*.008))}));}} onPointerUp={event=>{if(drag.current&&drag.current.distance<5){const box=event.currentTarget.getBoundingClientRect(),x=event.clientX-box.left,y=event.clientY-box.top;const hit=hits.current.map(p=>({...p,d:(p.x-x)**2+(p.y-y)**2})).sort((a,b)=>a.d-b.d)[0];if(hit&&hit.d<225)onPick(hit.point);}drag.current=null;}} onPointerCancel={()=>drag.current=null}/><div className={s.figureFoot}><span>拖动旋转 · 点选 @</span><button onClick={()=>setCamera({yaw:-.65,pitch:.65})}>[正视]</button></div></div>;
+ return <div><canvas ref={canvas} className={s.surface} role="img" aria-label={`${hidden?'ReLU 折面':'三维分数面'}，已显示 ${count} / 81 个离散分数；拖动旋转，点击分数点重新选点`} onPointerDown={event=>{drag.current={x:event.clientX,y:event.clientY,distance:0};event.currentTarget.setPointerCapture(event.pointerId);}} onPointerMove={event=>{if(!drag.current)return;const dx=event.clientX-drag.current.x,dy=event.clientY-drag.current.y;drag.current.distance+=Math.abs(dx)+Math.abs(dy);drag.current.x=event.clientX;drag.current.y=event.clientY;setCamera(old=>({yaw:old.yaw+dx*.008,pitch:Math.max(.2,Math.min(1.35,old.pitch+dy*.008))}));}} onPointerUp={event=>{if(drag.current&&drag.current.distance<5){const box=event.currentTarget.getBoundingClientRect(),x=event.clientX-box.left,y=event.clientY-box.top;const hit=hits.current.map(p=>({...p,d:(p.x-x)**2+(p.y-y)**2})).sort((a,b)=>a.d-b.d)[0];if(hit&&hit.d<225)onPick(hit.point);}drag.current=null;}} onPointerCancel={()=>drag.current=null}/><div className={s.figureFoot}><span>拖动旋转 · 点选 @</span><button onClick={()=>setCamera({yaw:-.65,pitch:.65})}>正视</button></div></div>;
 }
 
 export function ReluCharacters({a,active=true}:{a:number;active?:boolean}){
